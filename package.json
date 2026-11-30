@@ -18,6 +18,7 @@
     "appId": "app.athena",
     "productName": "Athena",
     "files": [
+      "app/api-transport.js",
       "app/app.js",
       "app/preload.js",
       "app/snapshot-policy.js",

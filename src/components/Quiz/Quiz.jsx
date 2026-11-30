@@ -30,9 +30,11 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
 
   // Fetch questions
   useEffect(() => {
-    let cancelled = false;
+    const abortController = new AbortController();
+    let timedOut = false;
     const timeoutId = setTimeout(() => {
-      cancelled = true;
+      timedOut = true;
+      abortController.abort();
       setQuestionLoadState({
         status: 'error',
         message: 'Loading questions timed out. Please check your connection and try again, or contact your proctor.'
@@ -41,7 +43,10 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
 
     async function loadQuestions() {
       try {
-        const res = await apiFetch('/exam/mcq');
+        const res = await apiFetch('/exam/mcq', {
+          signal: abortController.signal,
+          timeoutMs: QUESTION_LOAD_TIMEOUT_MS
+        });
         if (!res.ok) throw new Error(`Question request failed with status ${res.status}`);
 
         const data = await res.json();
@@ -56,7 +61,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
           throw new Error('Invalid question response');
         }
 
-        if (cancelled) return;
+        if (abortController.signal.aborted) return;
         if (data.length === 0) {
           setQuestionLoadState({
             status: 'error',
@@ -68,7 +73,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
         setQuestions(data);
         setQuestionLoadState({ status: 'ready', message: '' });
       } catch (err) {
-        if (cancelled) return;
+        if (abortController.signal.aborted || timedOut) return;
         console.error("Failed to fetch questions:", err);
         setQuestionLoadState({
           status: 'error',
@@ -81,7 +86,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
 
     loadQuestions();
     return () => {
-      cancelled = true;
+      abortController.abort();
       clearTimeout(timeoutId);
     };
   }, [questionLoadAttempt]);
