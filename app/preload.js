@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld("athena", {
     apiRequest: (request) => {
         return ipcRenderer.invoke('api-request', request);
     },
+    apiCancel: (requestId) => {
+        return ipcRenderer.invoke('api-cancel', requestId);
+    },
     registerListenerForTimerTickFromMain: (callback) => {
         // callback is setTimer
         const fn = (event, message) => {

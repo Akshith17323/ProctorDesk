@@ -5,6 +5,7 @@ import fs from "fs";
 import { fork } from "child_process";
 import { SnapshotStore } from './snapshot-store.js';
 import { getSnapshotDimensions, SNAPSHOT_POLICY } from './snapshot-policy.js';
+import { ApiTransportManager } from './api-transport.js';
 
 let electronWindow = null;
 let startTimestamp = null;
@@ -20,8 +21,14 @@ let apiToken = null;
 
 const LOCAL_API_BASE_URL = "http://127.0.0.1:3000";
 
+const apiTransport = new ApiTransportManager({
+    getApiBaseUrl: () => apiBaseUrl,
+    getApiToken: () => apiToken
+});
+
 function clearExamIntervals() {
     captureGeneration += 1;
+    apiTransport.cancelAll();
     if (timerInterval) {
         clearInterval(timerInterval);
         timerInterval = null;
@@ -163,60 +170,12 @@ ipcMain.handle('is-fullscreen', (event) => {
 
 ipcMain.handle('api-request', async (event, request) => {
     requireSnapshotRenderer(event);
+    return apiTransport.request(request);
+});
 
-    if (!apiToken) {
-        throw new Error('API request rejected: authentication is unavailable');
-    }
-
-    const apiPath = request?.path;
-    const requestedMethod = request?.method || 'GET';
-    const requestBody = request?.body;
-
-    if (typeof requestedMethod !== 'string') {
-        throw new Error('API request rejected: invalid method');
-    }
-
-    const method = requestedMethod.toUpperCase();
-
-    if (typeof apiPath !== 'string' || !/^\/exam(?:\/|$)/.test(apiPath)) {
-        throw new Error('API request rejected: invalid path');
-    }
-
-    if (method !== 'GET' && method !== 'POST') {
-        throw new Error('API request rejected: invalid method');
-    }
-
-    if (requestBody !== undefined && typeof requestBody !== 'string') {
-        throw new Error('API request rejected: invalid body');
-    }
-
-    const headers = {
-        Authorization: `Bearer ${apiToken}`
-    };
-
-    if (requestBody !== undefined) {
-        headers['Content-Type'] = 'application/json';
-    }
-
-    const response = await fetch(`${apiBaseUrl}${apiPath}`, {
-        method,
-        headers,
-        body: method === 'GET' ? undefined : requestBody
-    });
-    const responseText = await response.text();
-    let data;
-
-    try {
-        data = responseText ? JSON.parse(responseText) : null;
-    } catch {
-        data = { message: responseText || `Request failed with status ${response.status}` };
-    }
-
-    return {
-        ok: response.ok,
-        status: response.status,
-        data
-    };
+ipcMain.handle('api-cancel', (event, requestId) => {
+    requireSnapshotRenderer(event);
+    return apiTransport.cancel(requestId);
 });
 
 ipcMain.handle('check-multiple-displays', (event) => {

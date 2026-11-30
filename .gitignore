@@ -15,5 +15,6 @@ KNOWN_ISSUES.md
 *-firebase-adminsdk-*.json
 *.pem
 *.key
+AGENTS.md
 
 SCALABLE_PROCTORING_ARCHITECTURE.md
