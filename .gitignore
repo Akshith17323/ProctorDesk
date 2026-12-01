@@ -10,8 +10,9 @@ npm-debug.log*
 user-camera-snap
 user-screen-snap
 *.DS_Store
-UPCOMING_FEATURES.md
-KNOWN_ISSUES.md
+docs/upcoming-features.md
+docs/issues.md
+docs/issues-archive.md
 *-firebase-adminsdk-*.json
 *.pem
 *.key
