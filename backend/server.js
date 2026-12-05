@@ -48,7 +48,8 @@ function readQuestions() {
 
 function readSessions() {
   if (!fs.existsSync(sessionsPath)) return [];
-  return JSON.parse(fs.readFileSync(sessionsPath, "utf-8"));
+  const raw = fs.readFileSync(sessionsPath, "utf-8").trim();
+  return raw ? JSON.parse(raw) : [];
 }
 
 function saveSessions(sessions) {
@@ -191,50 +192,59 @@ app.get("/exam/mcq", (req, res) => {
   res.json(questions.map(questionForStudent));
 });
 
-// Save or update one answer
-app.post("/exam/answer", (req, res) => {
+function resolveActiveAnswerTarget(req, res, requireSelectedAnswer = false) {
   const { sessionId, questionId, selectedAnswer } = req.body || {};
 
-  if (typeof sessionId !== "string" || !sessionId
-    || questionId === undefined || selectedAnswer === undefined) {
-    return res.status(400).json({
-      message: "sessionId, questionId and selectedAnswer are required",
+  if (typeof sessionId !== "string" || !sessionId || questionId === undefined
+    || (requireSelectedAnswer && selectedAnswer === undefined)) {
+    res.status(400).json({
+      message: requireSelectedAnswer
+        ? "sessionId, questionId and selectedAnswer are required"
+        : "sessionId and questionId are required",
     });
+    return null;
   }
 
   const parsedQuestionId = parseQuestionId(questionId);
-
   if (parsedQuestionId === null) {
-    return res.status(400).json({ message: "questionId must be an integer" });
+    res.status(400).json({ message: "questionId must be an integer" });
+    return null;
   }
 
-  const questions = readQuestions();
-  const sessions = readSessions();
-
-  const question = questions.find((item) => item.id === parsedQuestionId);
-
+  const question = readQuestions().find((item) => item.id === parsedQuestionId);
   if (!question) {
-    return res.status(404).json({ message: "Question not found" });
+    res.status(404).json({ message: "Question not found" });
+    return null;
   }
 
-  const session = sessions.find(
-    (item) => item.sessionId === sessionId
-  );
-
+  const sessions = readSessions();
+  const session = sessions.find((item) => item.sessionId === sessionId);
   if (!session) {
-    return res.status(404).json({ message: "Session not found" });
+    res.status(404).json({ message: "Session not found" });
+    return null;
   }
 
   if (session.status !== "in-progress") {
-    return res.status(400).json({ message: "Exam is already submitted" });
+    res.status(400).json({ message: "Exam is already submitted" });
+    return null;
   }
 
-  if (!validateSelectedAnswer(selectedAnswer, question)) {
-    return res.status(400).json({
+  if (requireSelectedAnswer && !validateSelectedAnswer(selectedAnswer, question)) {
+    res.status(400).json({
       message: `selectedAnswer must be an integer between 0 and ${question.options.length - 1}`,
     });
+    return null;
   }
 
+  return { sessions, session, question, parsedQuestionId, selectedAnswer };
+}
+
+// Save or update one answer
+app.post("/exam/answer", (req, res) => {
+  const target = resolveActiveAnswerTarget(req, res, true);
+  if (!target) return;
+
+  const { sessions, session, question, parsedQuestionId, selectedAnswer } = target;
   const isCorrect = selectedAnswer === question.correctAnswer;
   const answeredAt = new Date().toISOString();
   const existingAnswer = session.answers.find(
@@ -265,38 +275,10 @@ app.post("/exam/answer", (req, res) => {
 
 // Clear one answer
 app.post("/exam/answer/clear", (req, res) => {
-  const { sessionId, questionId } = req.body || {};
+  const target = resolveActiveAnswerTarget(req, res, false);
+  if (!target) return;
 
-  if (typeof sessionId !== "string" || !sessionId || questionId === undefined) {
-    return res.status(400).json({
-      message: "sessionId and questionId are required",
-    });
-  }
-
-  const parsedQuestionId = parseQuestionId(questionId);
-
-  if (parsedQuestionId === null) {
-    return res.status(400).json({ message: "questionId must be an integer" });
-  }
-
-  const questions = readQuestions();
-  const question = questions.find((item) => item.id === parsedQuestionId);
-
-  if (!question) {
-    return res.status(404).json({ message: "Question not found" });
-  }
-
-  const sessions = readSessions();
-  const session = sessions.find((item) => item.sessionId === sessionId);
-
-  if (!session) {
-    return res.status(404).json({ message: "Session not found" });
-  }
-
-  if (session.status !== "in-progress") {
-    return res.status(400).json({ message: "Exam is already submitted" });
-  }
-
+  const { sessions, session, parsedQuestionId } = target;
   const answerIndex = session.answers.findIndex(
     (answer) => answer.questionId === parsedQuestionId
   );

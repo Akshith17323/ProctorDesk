@@ -1,4 +1,3 @@
-// App.jsx
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Quiz from './components/Quiz/Quiz';
 import { apiFetch } from './api';
@@ -21,7 +20,6 @@ function stopMediaStream(stream) {
 }
 
 function App() {
-  // Candidate & Proctoring State
   const [studentName, setStudentName] = useState(() => localStorage.getItem('athena_studentName') || '');
   const [studentId, setStudentId] = useState(() => localStorage.getItem('athena_studentId') || '');
   const [isLoggedIn, setIsLoggedIn] = useState(() => !!localStorage.getItem('athena_studentName'));
@@ -40,14 +38,15 @@ function App() {
   const sessionStartedAtRef = useRef(null);
   const isStartingExamRef = useRef(false);
   const quizStartedRef = useRef(false);
+  const noticeTimerRef = useRef(null);
   const [runSnapshotCapture] = useState(() => createSnapshotCaptureRunner());
   const [snapshotErrors, setSnapshotErrors] = useState({});
+  const [notice, setNotice] = useState(null);
 
   const [quizStarted, setQuizStarted] = useState(false);
   const [restoredAnswers, setRestoredAnswers] = useState({});
   const [examResults, setExamResults] = useState(null);
 
-  // Modals & UI states
   const [showPermissionsModal, setShowPermissionsModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -56,20 +55,33 @@ function App() {
   const streamRef = useRef(null);
   const screenStreamRef = useRef(null);
 
+  const showNotice = useCallback((message, tone = 'error') => {
+    setNotice({ message, tone });
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setNotice(null), 6000);
+  }, []);
+
+  const recordViolation = useCallback((reason) => {
+    setViolationCount((c) => {
+      const next = c + 1;
+      showNotice(`${reason} (Warning #${next})`, 'warning');
+      return next;
+    });
+  }, [showNotice]);
+
   useEffect(() => {
     sessionIdRef.current = sessionId;
     quizStartedRef.current = quizStarted;
   }, [sessionId, quizStarted]);
 
-  // Clean up media tracks on unmount
   useEffect(() => {
     return () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       stopMediaStream(streamRef.current);
       stopMediaStream(screenStreamRef.current);
     };
   }, []);
 
-  // Keep video stream alive across re-renders
   useEffect(() => {
     if (videoRef.current && streamRef.current) {
       videoRef.current.srcObject = streamRef.current;
@@ -83,7 +95,7 @@ function App() {
     if (storedSessionId) {
       apiFetch(`/exam/session/${storedSessionId}`)
         .then(res => {
-          if (!res.ok) throw new Error("Session not found");
+          if (!res.ok) throw new Error('Session not found');
           return res.json();
         })
         .then(data => {
@@ -97,7 +109,7 @@ function App() {
             localStorage.setItem('athena_studentId', data.userId);
           }
 
-          if (data.status === "in-progress") {
+          if (data.status === 'in-progress') {
             setSessionId(storedSessionId);
             sessionStartedAtRef.current = data.startedAt || null;
             const newAnswers = {};
@@ -105,7 +117,7 @@ function App() {
               newAnswers[ans.questionId] = ans.selectedAnswer;
             });
             setRestoredAnswers(newAnswers);
-          } else if (data.status === "submitted") {
+          } else if (data.status === 'submitted') {
             setExamResults({
               attempted: data.attempted,
               correct: data.correct,
@@ -115,7 +127,7 @@ function App() {
         })
         .catch(err => {
           if (candidateGenerationRef.current !== candidateGeneration) return;
-          console.error("Failed to restore session:", err);
+          console.error('Failed to restore session:', err);
           localStorage.removeItem('athena_sessionId');
         });
     }
@@ -134,11 +146,9 @@ function App() {
       if (window.athena?.isFullScreen) {
         try {
           const isFs = await window.athena.isFullScreen();
-          if (isFs) {
-            setFullScreen(true);
-          }
+          if (isFs) setFullScreen(true);
         } catch (err) {
-          console.error("Error checking fullscreen:", err);
+          console.error('Error checking fullscreen:', err);
         }
       } else if (document.fullscreenElement || window.innerHeight >= screen.availHeight) {
         setFullScreen(true);
@@ -149,11 +159,7 @@ function App() {
     const removeElectronFsListener = window.athena?.registerListenerForFullscreenChange?.((isFs) => {
       setFullScreen(isFs);
       if (!isFs && quizStarted) {
-        setViolationCount((c) => {
-          const next = c + 1;
-          alert(`Anti-Cheat Warning: Fullscreen mode was exited! (Violation #${next})`);
-          return next;
-        });
+        recordViolation('Fullscreen mode exited');
       }
     });
 
@@ -175,12 +181,11 @@ function App() {
     };
 
     document.addEventListener('fullscreenchange', handleDomFsChange);
-
     return () => {
       if (removeElectronFsListener) removeElectronFsListener();
       document.removeEventListener('fullscreenchange', handleDomFsChange);
     };
-  }, [quizStarted]);
+  }, [quizStarted, recordViolation]);
 
   const saveVideoScreenShots = useCallback(async () => {
     const activeSessionId = sessionIdRef.current;
@@ -229,16 +234,12 @@ function App() {
     }) || (() => {});
     const removeCameraSnapListener = window.athena?.registerListenerForCameraSnapFromMain?.(saveVideoScreenShots) || (() => {});
     const removeKeyboardListener = window.athena?.registerListenerForKeyboardInputFromMain?.((input) => {
-      console.log("Keyboard input intercepted from main:", input);
+      console.log('Keyboard input intercepted from main:', input);
     }) || (() => {});
 
     const removeWindowBlurListener = window.athena?.registerListenerForWindowBlur?.(() => {
       if (quizStarted) {
-        setViolationCount((c) => {
-          const next = c + 1;
-          alert(`Anti-Cheat Warning: Window focus lost or external app selected! (Violation #${next})`);
-          return next;
-        });
+        recordViolation('Window focus lost');
       }
     }) || (() => {});
 
@@ -248,7 +249,7 @@ function App() {
       removeKeyboardListener();
       removeWindowBlurListener();
     };
-  }, [quizStarted, saveVideoScreenShots]);
+  }, [quizStarted, saveVideoScreenShots, recordViolation]);
 
   async function getCameraAccess() {
     try {
@@ -270,17 +271,13 @@ function App() {
         videoTrack.onended = () => {
           setCameraEnabled(false);
           if (quizStartedRef.current) {
-            setViolationCount((c) => {
-              const next = c + 1;
-              alert(`Anti-Cheat Warning: Camera disconnected! (Violation #${next})`);
-              return next;
-            });
+            recordViolation('Camera disconnected');
           }
         };
       }
     } catch (error) {
-      console.error("Camera access failed:", error);
-      alert('Unable to access camera or microphone. Please verify hardware permissions and connections.');
+      console.error('Camera access failed:', error);
+      showNotice('Unable to access camera or microphone. Verify hardware permissions and connections.');
     }
   }
 
@@ -297,26 +294,20 @@ function App() {
           setScreenShared(false);
           screenStreamRef.current = null;
           if (quizStartedRef.current) {
-            setViolationCount((c) => {
-              const next = c + 1;
-              alert(`Anti-Cheat Warning: Screen share was terminated! (Violation #${next})`);
-              return next;
-            });
+            recordViolation('Screen share stopped');
           }
         };
       }
     } catch (error) {
-      console.error("Screen share access failed:", error);
-      alert('Unable to access screen share. Please select your screen to continue.');
+      console.error('Screen share access failed:', error);
+      showNotice('Unable to access screen share. Select your screen to continue.');
     }
   }
 
   async function handleSelectFolder() {
     try {
       const path = await window.athena?.selectFolder?.();
-      if (path) {
-        setFolderSelected(true);
-      }
+      if (path) setFolderSelected(true);
     } catch (error) {
       console.error(error);
     }
@@ -346,7 +337,7 @@ function App() {
 
     const hasMultiple = await window.athena.checkMultipleDisplays();
     if (hasMultiple) {
-      alert("Anti-Cheat Alert: Multiple displays detected. Please disconnect external monitors before starting the exam.");
+      showNotice('Multiple displays detected. Disconnect external monitors before starting.', 'warning');
       return false;
     }
 
@@ -355,7 +346,7 @@ function App() {
 
   async function startExamOnBackend() {
     if (!studentName.trim() || !studentId.trim()) {
-      alert("Please enter both your Full Name and Student ID.");
+      showNotice('Enter both your full name and student ID.', 'warning');
       return;
     }
 
@@ -391,12 +382,12 @@ function App() {
         localStorage.setItem('athena_sessionId', data.sessionId);
         await window.athena?.startTimerOnMain?.(startedAt);
       } else {
-        alert("Failed to start exam: " + data.message);
+        showNotice(`Failed to start exam: ${data.message}`);
       }
     } catch (error) {
       if (candidateGenerationRef.current !== candidateGeneration) return;
-      console.error("Network error:", error);
-      alert(`Exam service unavailable: ${error.message}. Check your network connection or contact the exam administrator.`);
+      console.error('Network error:', error);
+      showNotice(`Exam service unavailable: ${error.message}. Check your connection or contact your proctor.`);
     } finally {
       if (candidateGenerationRef.current === candidateGeneration) {
         isStartingExamRef.current = false;
@@ -469,7 +460,7 @@ function App() {
     try {
       await window.athena?.stopTimerOnMain?.();
     } catch (error) {
-      console.error("Failed to stop exam timer:", error);
+      console.error('Failed to stop exam timer:', error);
     }
   }
 
@@ -481,28 +472,85 @@ function App() {
     .toUpperCase()
     .slice(0, 2) || 'CA';
 
+  const noticeBanner = notice && (
+    <div className={`notice-banner ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+      <span className="notice-banner-text">{notice.message}</span>
+      <button type="button" className="notice-close-btn" aria-label="Dismiss notice" onClick={() => setNotice(null)}>×</button>
+    </div>
+  );
+
+  const navbar = (
+    <header className="navbar">
+      <div className="navbar-left">
+        <span className="brand-wordmark">Athena</span>
+        <div className="cohort-badge">
+          <span>Cohort NST'24 CS+AI</span>
+        </div>
+      </div>
+
+      <div className="navbar-right">
+        {isLoggedIn ? (
+          <>
+            <button
+              type="button"
+              className="profile-pill"
+              aria-expanded={showProfileMenu}
+              onClick={() => setShowProfileMenu(p => !p)}
+            >
+              <span className="profile-name">{studentName}</span>
+              <div className="avatar-circle">{initials}</div>
+              <svg className="chevron-down" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+
+            {showProfileMenu && (
+              <div className="profile-dropdown">
+                <div className="profile-dropdown-header">
+                  <div className="name">{studentName}</div>
+                  <div className="id">{studentId}</div>
+                </div>
+                <button
+                  type="button"
+                  className="profile-dropdown-item"
+                  onClick={() => {
+                    setShowProfileMenu(false);
+                    setShowRulesModal(true);
+                  }}
+                >
+                  Exam rules
+                </button>
+                <button type="button" className="profile-dropdown-item" onClick={handleSwitchUser}>
+                  Switch user
+                </button>
+                <button type="button" className="profile-dropdown-item danger" onClick={() => window.athena?.exitExam?.(true)}>
+                  Exit exam
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => window.athena?.exitExam?.(true)}
+          >
+            Exit
+          </button>
+        )}
+      </div>
+    </header>
+  );
+
   if (examResults) {
     return (
       <div className="app-wrapper">
-        <header className="navbar">
-          <div className="navbar-left">
-            <div className="cohort-badge">
-              <svg className="cohort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-                <line x1="8" y1="21" x2="16" y2="21"></line>
-                <line x1="12" y1="17" x2="12" y2="21"></line>
-              </svg>
-              <span>Cohort NST'24 CS+AI</span>
-            </div>
-          </div>
-          <div className="navbar-right">
-            <div className="avatar-circle">{initials}</div>
-          </div>
-        </header>
+        {noticeBanner}
+        {navbar}
 
         <main className="main-container">
           <div className="results-card">
-            <h2 className="results-title">Assessment Summary</h2>
+            <h2 className="results-title">Assessment summary</h2>
             <p className="results-candidate">
               Candidate: <strong>{studentName}</strong> ({studentId})
             </p>
@@ -530,6 +578,7 @@ function App() {
 
             <div className="results-actions">
               <button
+                type="button"
                 className="btn btn-primary"
                 onClick={() => {
                   setExamResults(null);
@@ -539,13 +588,14 @@ function App() {
                   localStorage.removeItem('athena_sessionId');
                 }}
               >
-                Start New Exam
+                Start new exam
               </button>
               <button
+                type="button"
                 className="btn btn-outline"
                 onClick={() => window.athena?.exitExam?.(false)}
               >
-                Exit App
+                Exit app
               </button>
             </div>
           </div>
@@ -556,7 +606,8 @@ function App() {
 
   if (quizStarted) {
     return (
-      <div style={{ position: 'relative', width: '100%', minHeight: '100vh', backgroundColor: '#ffffff' }}>
+      <div className="quiz-shell">
+        {noticeBanner}
         {Object.keys(snapshotErrors).length > 0 && (
           <div className="snapshot-warning" role="status">
             <strong>Proctoring snapshots need attention</strong>
@@ -569,18 +620,7 @@ function App() {
           ref={videoRef}
           autoPlay
           playsInline
-          style={{
-            position: 'fixed',
-            bottom: '72px',
-            right: '24px',
-            width: '180px',
-            height: '108px',
-            objectFit: 'cover',
-            borderRadius: '6px',
-            zIndex: 1000,
-            border: '1px solid #334155',
-            backgroundColor: '#000000'
-          }}
+          className="webcam-pip"
         />
         <Quiz
           key={sessionId}
@@ -590,6 +630,7 @@ function App() {
           timer={timer}
           violationCount={violationCount}
           restoredAnswers={restoredAnswers}
+          onNotify={showNotice}
           onFinish={(results) => {
             quizStartedRef.current = false;
             stopMediaStream(streamRef.current);
@@ -609,85 +650,42 @@ function App() {
 
   return (
     <div className="app-wrapper">
-      <header className="navbar">
-        <div className="navbar-left">
-          <div className="cohort-badge">
-            <svg className="cohort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-            </svg>
-            <span>Cohort NST'24 CS+AI</span>
-          </div>
-        </div>
-
-        <div className="navbar-right">
-          {isLoggedIn ? (
-            <div className="profile-pill" onClick={() => setShowProfileMenu(p => !p)}>
-              <span className="profile-name">{studentName}</span>
-              <div className="avatar-circle">{initials}</div>
-              <svg className="chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-
-              {showProfileMenu && (
-                <div className="profile-dropdown">
-                  <div className="profile-dropdown-header">
-                    <div className="name">{studentName}</div>
-                    <div className="id">{studentId}</div>
-                  </div>
-                  <button className="profile-dropdown-item" onClick={() => setShowRulesModal(true)}>
-                    Exam Rules
-                  </button>
-                  <button className="profile-dropdown-item" onClick={handleSwitchUser}>
-                    Switch User
-                  </button>
-                  <button className="profile-dropdown-item danger" onClick={() => window.athena?.exitExam?.(true)}>
-                    Exit Exam
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <button
-              className="btn btn-outline btn-sm"
-              onClick={() => window.athena?.exitExam?.(true)}
-            >
-              Exit
-            </button>
-          )}
-        </div>
-      </header>
+      {noticeBanner}
+      {navbar}
 
       <main className="main-container">
         {!isLoggedIn ? (
           <div className="login-container">
-            <h2 className="login-title">Candidate Sign In</h2>
+            <h2 className="login-title">Candidate sign in</h2>
             <p className="login-subtitle">Enter your name and student ID to access the examination portal.</p>
 
             <div className="login-field">
-              <label className="login-label">Full Name</label>
+              <label className="login-label" htmlFor="login-name">Full name</label>
               <input
+                id="login-name"
                 type="text"
                 className="login-input"
-                placeholder="e.g. Akshith Kumar"
+                placeholder="Akshith Kumar"
                 value={studentName}
                 onChange={(e) => setStudentName(e.target.value)}
               />
             </div>
 
             <div className="login-field">
-              <label className="login-label">Student ID / Roll Number</label>
+              <label className="login-label" htmlFor="login-id">Student ID</label>
               <input
+                id="login-id"
                 type="text"
                 className="login-input"
-                placeholder="e.g. NST-2024-AI"
+                placeholder="NST-2024-AI"
                 value={studentId}
                 onChange={(e) => setStudentId(e.target.value)}
               />
             </div>
 
             <button
-              className="login-btn"
+              type="button"
+              className="btn btn-primary btn-lg login-btn"
               disabled={!studentName.trim() || !studentId.trim()}
               onClick={() => {
                 if (studentName.trim() && studentId.trim()) {
@@ -697,14 +695,14 @@ function App() {
                 }
               }}
             >
-              Sign In & Continue
+              Sign in and continue
             </button>
           </div>
         ) : (
           <>
-            <button className="back-link" onClick={() => window.athena?.exitExam?.(true)}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="15 18 9 12 15 6"></polyline>
+            <button type="button" className="back-link" onClick={() => window.athena?.exitExam?.(true)}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="15 18 9 12 15 6" />
               </svg>
               <span>Back</span>
             </button>
@@ -717,75 +715,80 @@ function App() {
                     <span className="exam-code">DL-REC-401</span>
                   </div>
                   <h1 className="exam-title">Gated Architectures, LSTM, GRU</h1>
-                  <p className="exam-subtitle">Deep Learning • Revision Assessment</p>
+                  <p className="exam-subtitle">Deep Learning · Revision Assessment</p>
                 </div>
               </div>
 
               <div className="card-content">
                 <div className="meta-section-label">Syllabus</div>
                 <div className="syllabus-text">
-                  Gated Recurrent Units (GRU), Long Short-Term Memory (LSTM), vanishing gradients, gate mechanisms and sequence modeling.
+                  Gated Recurrent Units (GRU), Long Short-Term Memory (LSTM), vanishing gradients, gate mechanisms, and sequence modeling.
                 </div>
 
                 <div className="meta-info-grid">
                   <div className="meta-item">
                     <div className="meta-icon-box">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-                        <line x1="16" y1="2" x2="16" y2="6"></line>
-                        <line x1="8" y1="2" x2="8" y2="6"></line>
-                        <line x1="3" y1="10" x2="21" y2="10"></line>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                        <line x1="16" y1="2" x2="16" y2="6" />
+                        <line x1="8" y1="2" x2="8" y2="6" />
+                        <line x1="3" y1="10" x2="21" y2="10" />
                       </svg>
                     </div>
                     <div>
                       <div className="meta-info-title">Scheduled time</div>
-                      <div className="meta-info-value">Oct 29, 2026 • 3:35 PM</div>
+                      <div className="meta-info-value">Oct 29, 2026 · 3:35 PM</div>
                     </div>
                   </div>
 
                   <div className="meta-item">
                     <div className="meta-icon-box">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                        <polyline points="14 2 14 8 20 8"></polyline>
-                        <line x1="16" y1="13" x2="8" y2="13"></line>
-                        <line x1="16" y1="17" x2="8" y2="17"></line>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                        <polyline points="14 2 14 8 20 8" />
+                        <line x1="16" y1="13" x2="8" y2="13" />
+                        <line x1="16" y1="17" x2="8" y2="17" />
                       </svg>
                     </div>
                     <div>
                       <div className="meta-info-title">Total questions</div>
-                      <div className="meta-info-value">4 Questions</div>
+                      <div className="meta-info-value">4 questions</div>
                     </div>
                   </div>
 
                   <div className="meta-item">
                     <div className="meta-icon-box">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="10"></circle>
-                        <polyline points="12 6 12 12 16 14"></polyline>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="10" />
+                        <polyline points="12 6 12 12 16 14" />
                       </svg>
                     </div>
                     <div>
                       <div className="meta-info-title">Duration</div>
-                      <div className="meta-info-value">30 Minutes</div>
+                      <div className="meta-info-value">30 minutes</div>
                     </div>
                   </div>
 
                   <div className="meta-item">
                     <div className="meta-icon-box">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                       </svg>
                     </div>
                     <div>
                       <div className="meta-info-title">Total marks</div>
-                      <div className="meta-info-value">22 Points</div>
+                      <div className="meta-info-value">22 points</div>
                     </div>
                   </div>
                 </div>
 
-                <button className="start-test-btn" disabled={isStartingExam} onClick={handleStartTestClick}>
-                  {isStartingExam ? "Starting session..." : sessionId ? "Resume Examination" : "Start Examination"}
+                <button
+                  type="button"
+                  className="btn btn-accent btn-lg start-test-btn"
+                  disabled={isStartingExam}
+                  onClick={handleStartTestClick}
+                >
+                  {isStartingExam ? 'Starting session' : sessionId ? 'Resume examination' : 'Start examination'}
                 </button>
               </div>
             </div>
@@ -793,22 +796,20 @@ function App() {
         )}
       </main>
 
-      {/* Permissions Modal */}
       {showPermissionsModal && (
         <div className="modal-overlay">
           <div className="modal-box">
             <div className="modal-header">
               <div>
-                <h3>Required Permissions</h3>
+                <h3>Required permissions</h3>
                 <p>The proctoring system verifies your environment before starting.</p>
               </div>
-              <button className="modal-close-btn" onClick={() => setShowPermissionsModal(false)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close modal" onClick={() => setShowPermissionsModal(false)}>×</button>
             </div>
 
-            {/* Candidate Details Step */}
             <div className="permission-step">
               <div className="permission-step-header">
-                <span className="permission-step-title">Candidate Details</span>
+                <span className="permission-step-title">Candidate details</span>
                 <span className={`permission-step-status ${studentName.trim() && studentId.trim() ? 'status-granted' : 'status-pending'}`}>
                   {studentName.trim() && studentId.trim() ? 'Ready' : 'Required'}
                 </span>
@@ -817,14 +818,14 @@ function App() {
               <div className="input-row">
                 <input
                   type="text"
-                  placeholder="Full Name"
+                  placeholder="Full name"
                   className="text-input"
                   value={studentName}
                   onChange={e => setStudentName(e.target.value)}
                 />
                 <input
                   type="text"
-                  placeholder="Student ID / Roll No."
+                  placeholder="Student ID"
                   className="text-input"
                   value={studentId}
                   onChange={e => setStudentId(e.target.value)}
@@ -832,29 +833,27 @@ function App() {
               </div>
             </div>
 
-            {/* Camera Permission Step */}
             <div className="permission-step">
               <div className="permission-step-header">
-                <span className="permission-step-title">1. Hardware Camera & Audio</span>
+                <span className="permission-step-title">1. Camera and audio</span>
                 <span className={`permission-step-status ${cameraEnabled ? 'status-granted' : 'status-pending'}`}>
                   {cameraEnabled ? 'Connected' : 'Pending'}
                 </span>
               </div>
               <p className="permission-step-desc">
-                Continuous camera feed and microphone verification are required for automated proctoring.
+                Continuous camera and microphone verification is required for proctoring.
               </p>
-              <button className="btn btn-outline btn-sm" disabled={cameraEnabled} onClick={getCameraAccess}>
-                {cameraEnabled ? 'Hardware active' : 'Connect camera & mic'}
+              <button type="button" className="btn btn-outline btn-sm" disabled={cameraEnabled} onClick={getCameraAccess}>
+                {cameraEnabled ? 'Hardware active' : 'Connect camera and mic'}
               </button>
               {cameraEnabled && (
                 <video ref={videoRef} autoPlay playsInline className="video-thumb" />
               )}
             </div>
 
-            {/* Screen Share Step */}
             <div className="permission-step">
               <div className="permission-step-header">
-                <span className="permission-step-title">2. Display Screen Capture</span>
+                <span className="permission-step-title">2. Display screen capture</span>
                 <span className={`permission-step-status ${screenShared ? 'status-granted' : 'status-pending'}`}>
                   {screenShared ? 'Connected' : 'Pending'}
                 </span>
@@ -862,31 +861,29 @@ function App() {
               <p className="permission-step-desc">
                 Screen sharing enables periodic audit captures during the exam.
               </p>
-              <button className="btn btn-outline btn-sm" disabled={screenShared} onClick={getScreenAccess}>
+              <button type="button" className="btn btn-outline btn-sm" disabled={screenShared} onClick={getScreenAccess}>
                 {screenShared ? 'Display stream active' : 'Enable screen share'}
               </button>
             </div>
 
-            {/* Storage Directory Step */}
             <div className="permission-step">
               <div className="permission-step-header">
-                <span className="permission-step-title">3. Local Snapshot Storage</span>
+                <span className="permission-step-title">3. Local snapshot storage</span>
                 <span className={`permission-step-status ${folderSelected ? 'status-granted' : 'status-pending'}`}>
                   {folderSelected ? 'Configured' : 'Pending'}
                 </span>
               </div>
               <p className="permission-step-desc">
-                Select a local directory where audit frames will be securely retained.
+                Select a local directory where audit frames will be retained.
               </p>
-              <button className="btn btn-outline btn-sm" disabled={folderSelected} onClick={handleSelectFolder}>
+              <button type="button" className="btn btn-outline btn-sm" disabled={folderSelected} onClick={handleSelectFolder}>
                 {folderSelected ? 'Storage configured' : 'Select directory'}
               </button>
             </div>
 
-            {/* Fullscreen Mode Step */}
             <div className="permission-step">
               <div className="permission-step-header">
-                <span className="permission-step-title">4. Full-Screen Lock</span>
+                <span className="permission-step-title">4. Full-screen lock</span>
                 <span className={`permission-step-status ${fullScreen ? 'status-granted' : 'status-pending'}`}>
                   {fullScreen ? 'Active' : 'Pending'}
                 </span>
@@ -894,47 +891,47 @@ function App() {
               <p className="permission-step-desc">
                 The assessment must run in full-screen mode to prevent background activity.
               </p>
-              <button className="btn btn-outline btn-sm" disabled={fullScreen} onClick={enableFullScreen}>
+              <button type="button" className="btn btn-outline btn-sm" disabled={fullScreen} onClick={enableFullScreen}>
                 {fullScreen ? 'Full-screen active' : 'Enter full-screen'}
               </button>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '20px' }}>
-              <button className="btn btn-outline btn-sm" onClick={() => setShowPermissionsModal(false)}>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowPermissionsModal(false)}>
                 Cancel
               </button>
               <button
-                className="btn btn-primary btn-sm"
+                type="button"
+                className="btn btn-accent btn-sm"
                 disabled={!isPermissionsReady || isStartingExam}
                 onClick={sessionId ? resumeExamSession : startExamOnBackend}
               >
-                {isStartingExam ? 'Launching...' : sessionId ? 'Resume Examination' : 'Start Examination'}
+                {isStartingExam ? 'Launching' : sessionId ? 'Resume examination' : 'Start examination'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Rules Modal */}
       {showRulesModal && (
         <div className="modal-overlay">
           <div className="modal-box">
             <div className="modal-header">
               <div>
-                <h3>Examination Rules & Integrity Policy</h3>
+                <h3>Examination rules and integrity policy</h3>
                 <p>Review the protocol before taking this assessment.</p>
               </div>
-              <button className="modal-close-btn" onClick={() => setShowRulesModal(false)}>×</button>
+              <button type="button" className="modal-close-btn" aria-label="Close modal" onClick={() => setShowRulesModal(false)}>×</button>
             </div>
-            <div style={{ fontSize: '13px', color: '#475569', lineHeight: '1.7', marginBottom: '20px' }}>
-              <p>1. <strong>Full-screen confinement:</strong> Exiting full-screen generates an integrity warning flag.</p>
+            <div className="rules-list">
+              <p>1. <strong>Full-screen confinement:</strong> Exiting full-screen generates an integrity warning.</p>
               <p>2. <strong>Continuous proctoring:</strong> Webcam and desktop screenshots are captured periodically.</p>
               <p>3. <strong>Restricted peripherals:</strong> Dual monitors, virtual displays, and screen-sharing tools are prohibited.</p>
               <p>4. <strong>Session restoration:</strong> Answers are stored automatically after each selection.</p>
               <p>5. <strong>Final submission:</strong> Once submitted, test responses cannot be modified.</p>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button className="btn btn-primary btn-sm" onClick={() => setShowRulesModal(false)}>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowRulesModal(false)}>
                 Acknowledge
               </button>
             </div>

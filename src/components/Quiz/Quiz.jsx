@@ -1,4 +1,3 @@
-// Quiz.jsx
 import { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../../api';
 import './Quiz.css';
@@ -14,7 +13,7 @@ function formatTime(totalSeconds) {
   return `${String(mins).padStart(2, '0')}:${String(remainingSecs).padStart(2, '0')}`;
 }
 
-export default function Quiz({ sessionId, timer, violationCount = 0, restoredAnswers, onFinish }) {
+export default function Quiz({ sessionId, timer, violationCount = 0, restoredAnswers, onNotify, onFinish }) {
   const [questions, setQuestions] = useState([]);
   const [questionLoadState, setQuestionLoadState] = useState({ status: 'loading', message: '' });
   const [questionLoadAttempt, setQuestionLoadAttempt] = useState(0);
@@ -28,7 +27,12 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
   const pendingQuestionIdsRef = useRef(new Set());
   const isSubmittingRef = useRef(false);
 
-  // Fetch questions
+  const notify = (message, tone = 'error') => {
+    if (onNotify) {
+      onNotify(message, tone);
+    }
+  };
+
   useEffect(() => {
     const abortController = new AbortController();
     let timedOut = false;
@@ -37,7 +41,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       abortController.abort();
       setQuestionLoadState({
         status: 'error',
-        message: 'Loading questions timed out. Please check your connection and try again, or contact your proctor.'
+        message: 'Loading questions timed out. Check your connection and try again, or contact your proctor.'
       });
     }, QUESTION_LOAD_TIMEOUT_MS);
 
@@ -65,7 +69,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
         if (data.length === 0) {
           setQuestionLoadState({
             status: 'error',
-            message: 'No questions are available for this quiz. Please try again or contact your proctor.'
+            message: 'No questions are available for this assessment. Try again or contact your proctor.'
           });
           return;
         }
@@ -74,10 +78,10 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
         setQuestionLoadState({ status: 'ready', message: '' });
       } catch (err) {
         if (abortController.signal.aborted || timedOut) return;
-        console.error("Failed to fetch questions:", err);
+        console.error('Failed to fetch questions:', err);
         setQuestionLoadState({
           status: 'error',
-          message: 'Please check your connection and try again. If the problem continues, contact your proctor.'
+          message: 'Check your connection and try again. If the problem continues, contact your proctor.'
         });
       } finally {
         clearTimeout(timeoutId);
@@ -137,20 +141,19 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sessionId: sessionId,
-          questionId: questionId,
+          sessionId,
+          questionId,
           selectedAnswer: selectedAnswerIndex
         })
       });
       const data = await responseData(res);
       if (!res.ok) {
-        console.error("Failed to submit answer:", data.message);
-        alert(data.message);
+        notify(data.message || 'Could not save the answer');
         restoreAnswer(questionId, previousAnswer);
       }
     } catch (err) {
-      console.error("Network error submitting answer:", err);
-      alert("Could not save the answer. Please check the backend connection and try again.");
+      console.error('Network error submitting answer:', err);
+      notify('Could not save the answer. Check the backend connection and try again.');
       restoreAnswer(questionId, previousAnswer);
     } finally {
       markQuestionPending(questionId, false);
@@ -174,13 +177,12 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       });
       const data = await responseData(res);
       if (!res.ok) {
-        console.error("Failed to clear answer:", data.message);
-        alert(data.message);
+        notify(data.message || 'Could not clear the answer');
         restoreAnswer(questionId, previousAnswer);
       }
     } catch (err) {
-      console.error("Network error clearing answer:", err);
-      alert("Could not clear the answer. Please check the backend connection and try again.");
+      console.error('Network error clearing answer:', err);
+      notify('Could not clear the answer. Check the backend connection and try again.');
       restoreAnswer(questionId, previousAnswer);
     } finally {
       markQuestionPending(questionId, false);
@@ -197,7 +199,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
   async function submitExamOnBackend() {
     if (isSubmittingRef.current) return;
     if (pendingQuestionIdsRef.current.size > 0) {
-      alert("Please wait for the current answer to finish saving.");
+      notify('Wait for the current answer to finish saving.', 'warning');
       return;
     }
 
@@ -213,13 +215,13 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       if (res.ok) {
         onFinish(data.result);
       } else {
-        alert("Failed to submit exam: " + data.message);
+        notify(`Failed to submit exam: ${data.message}`);
         isSubmittingRef.current = false;
         setIsSubmitting(false);
       }
     } catch (err) {
-      console.error("Failed to submit exam:", err);
-      alert("Could not submit the exam. Please check the backend connection and try again.");
+      console.error('Failed to submit exam:', err);
+      notify('Could not submit the exam. Check the backend connection and try again.');
       isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
@@ -232,14 +234,14 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       <main className="quiz-load-state" aria-busy={isLoading}>
         <div className="quiz-load-card">
           {isLoading ? (
-            <p className="quiz-load-message" role="status">Loading assessment questions...</p>
+            <p className="quiz-load-message" role="status">Loading assessment questions</p>
           ) : (
             <>
               <div role="alert">
                 <h2 className="quiz-load-title">Unable to load questions</h2>
                 <p className="quiz-load-message">{questionLoadState.message}</p>
               </div>
-              <button type="button" className="submit-quiz-btn quiz-retry-btn" onClick={retryQuestions}>
+              <button type="button" className="btn btn-primary quiz-retry-btn" onClick={retryQuestions}>
                 Retry
               </button>
             </>
@@ -261,7 +263,6 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
 
   return (
     <div className="quiz-page">
-      {/* Top Header */}
       <header className="quiz-header">
         <div className="quiz-title">
           Gated Architectures, LSTM, GRU
@@ -274,25 +275,22 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
             </div>
           )}
 
-          <div className="quiz-timer-badge">
-            <svg className="quiz-timer-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polyline points="12 6 12 12 16 14"></polyline>
-            </svg>
+          <div className="quiz-timer-badge" title="Proctoring active">
+            <span className="live-dot" aria-hidden="true" />
             <span>{formatTime(timer)}</span>
           </div>
 
           <button
-            className="submit-quiz-btn"
+            type="button"
+            className="btn btn-primary btn-sm"
             onClick={() => setShowConfirmSubmit(true)}
             disabled={isSubmitting || hasPendingAnswers}
           >
-            {hasPendingAnswers ? 'Saving...' : 'Finish Exam'}
+            {hasPendingAnswers ? 'Saving' : 'Finish exam'}
           </button>
         </div>
       </header>
 
-      {/* Main Question Area */}
       <main className="quiz-body">
         <div className="question-subbar">
           <div className="question-counter">
@@ -301,81 +299,84 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
 
           <div className="question-actions">
             <button
+              type="button"
               className={`btn-review ${isMarkedForReview ? 'active' : ''}`}
               onClick={() => toggleMarkForReview(currentQuestion.id)}
             >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill={isMarkedForReview ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path>
-                <line x1="4" y1="22" x2="4" y2="15"></line>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill={isMarkedForReview ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                <line x1="4" y1="22" x2="4" y2="15" />
               </svg>
-              <span>{isMarkedForReview ? 'Flagged for review' : 'Flag for review'}</span>
+              <span>{isMarkedForReview ? 'Flagged' : 'Flag for review'}</span>
             </button>
 
             <button
+              type="button"
               className="btn-clear"
               disabled={selectedOptIndex === undefined || currentQuestionPending || isSubmitting}
               onClick={() => handleClearSelection(currentQuestion.id)}
             >
-              {currentQuestionPending ? 'Saving...' : 'Clear choice'}
+              {currentQuestionPending ? 'Saving' : 'Clear choice'}
             </button>
 
-            <button className="btn-feedback" title="Report issue" onClick={() => alert("Feedback logged for this question.")}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="12" y1="8" x2="12" y2="12"></line>
-                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            <button
+              type="button"
+              className="btn-feedback"
+              title="Report issue"
+              aria-label="Report issue"
+              onClick={() => notify('Feedback logged for this question.', 'warning')}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
               </svg>
             </button>
           </div>
         </div>
 
-        <h2 className="question-title">
-          {currentQuestion.question}
-        </h2>
+        <section className="question-panel">
+          <h2 className="question-title">{currentQuestion.question}</h2>
 
-        {/* Options List */}
-        <div className="options-stack">
-          {currentQuestion.options.map((optionText, optIdx) => {
-            const isSelected = selectedOptIndex === optIdx;
-            const letter = String.fromCharCode(65 + optIdx);
+          <div className="options-stack" role="radiogroup" aria-label="Answer choices">
+            {currentQuestion.options.map((optionText, optIdx) => {
+              const isSelected = selectedOptIndex === optIdx;
+              const letter = String.fromCharCode(65 + optIdx);
 
-            return (
-              <div
-                key={optIdx}
-                className={`option-card ${isSelected ? 'selected' : ''}`}
-                onClick={() => {
-                  if (!currentQuestionPending && !isSubmitting) {
-                    handleAnswerSelect(currentQuestion.id, optIdx);
-                  }
-                }}
-                role="radio"
-                aria-checked={isSelected}
-                aria-disabled={currentQuestionPending || isSubmitting}
-              >
-                <span className="option-letter">{letter}</span>
-                <span className="option-text">{optionText}</span>
-              </div>
-            );
-          })}
-        </div>
+              return (
+                <button
+                  key={optIdx}
+                  type="button"
+                  className={`option-card ${isSelected ? 'selected' : ''}`}
+                  disabled={currentQuestionPending || isSubmitting}
+                  onClick={() => handleAnswerSelect(currentQuestion.id, optIdx)}
+                  role="radio"
+                  aria-checked={isSelected}
+                >
+                  <span className="option-letter">{letter}</span>
+                  <span className="option-text">{optionText}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       </main>
 
-      {/* Questions Palette Popover */}
       {showPalette && (
         <div className="palette-popover">
           <div className="palette-header">
-            <span className="palette-title">Question Navigator</span>
-            <button className="palette-close-btn" onClick={() => setShowPalette(false)}>×</button>
+            <span className="palette-title">Question navigator</span>
+            <button type="button" className="modal-close-btn" aria-label="Close navigator" onClick={() => setShowPalette(false)}>×</button>
           </div>
           <div className="palette-legend">
             <span className="palette-legend-item">
-              <span className="palette-legend-dot answered"></span> Answered
+              <span className="palette-legend-dot answered" /> Answered
             </span>
             <span className="palette-legend-item">
-              <span className="palette-legend-dot reviewed"></span> Flagged
+              <span className="palette-legend-dot reviewed" /> Flagged
             </span>
             <span className="palette-legend-item">
-              <span className="palette-legend-dot unvisited"></span> Unvisited
+              <span className="palette-legend-dot unvisited" /> Unvisited
             </span>
           </div>
           <div className="palette-grid">
@@ -390,8 +391,9 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
               if (isCurr) itemClass += ' current';
 
               return (
-                <div
+                <button
                   key={q.id}
+                  type="button"
                   className={itemClass}
                   onClick={() => {
                     setCurrentIndex(idx);
@@ -399,70 +401,73 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
                   }}
                 >
                   {idx + 1}
-                </div>
+                </button>
               );
             })}
           </div>
         </div>
       )}
 
-      {/* Bottom Navigation Bar */}
       <footer className="quiz-bottom-bar">
         <button
-          className="btn-nav-prev"
+          type="button"
+          className="btn btn-outline btn-sm"
           disabled={currentIndex === 0}
           onClick={() => setCurrentIndex(c => Math.max(0, c - 1))}
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="15 18 9 12 15 6"></polyline>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="15 18 9 12 15 6" />
           </svg>
           <span>Previous</span>
         </button>
 
         <button
+          type="button"
           className="btn-grid-palette"
           title="Toggle question navigator"
+          aria-label="Toggle question navigator"
           onClick={() => setShowPalette(p => !p)}
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="3" width="7" height="7"></rect>
-            <rect x="14" y="3" width="7" height="7"></rect>
-            <rect x="14" y="14" width="7" height="7"></rect>
-            <rect x="3" y="14" width="7" height="7"></rect>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="7" height="7" />
+            <rect x="14" y="3" width="7" height="7" />
+            <rect x="14" y="14" width="7" height="7" />
+            <rect x="3" y="14" width="7" height="7" />
           </svg>
         </button>
 
         {currentIndex < totalQuestions - 1 ? (
           <button
-            className="btn-nav-next"
+            type="button"
+            className="btn btn-primary btn-sm"
             onClick={() => setCurrentIndex(c => Math.min(totalQuestions - 1, c + 1))}
           >
             <span>Next</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="9 18 15 12 9 6"></polyline>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="9 18 15 12 9 6" />
             </svg>
           </button>
         ) : (
           <button
-            className="btn-nav-next"
+            type="button"
+            className="btn btn-accent btn-sm"
             onClick={() => setShowConfirmSubmit(true)}
             disabled={isSubmitting || hasPendingAnswers}
           >
-            <span>{hasPendingAnswers ? 'Saving...' : 'Finish Exam'}</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12"></polyline>
+            <span>{hasPendingAnswers ? 'Saving' : 'Finish exam'}</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="20 6 9 17 4 12" />
             </svg>
           </button>
         )}
       </footer>
 
-      {/* Submit Confirmation Modal */}
       {showConfirmSubmit && (
         <div className="modal-overlay">
-          <div className="confirm-modal-box">
-            <h3 className="confirm-modal-title">Submit Examination?</h3>
+          <div className="modal-box modal-box-sm">
+            <h3 className="confirm-modal-title">Submit examination</h3>
             <p className="confirm-modal-desc">
-              Are you sure you want to finalize and submit your test? Once submitted, your answers cannot be modified.
+              Once submitted, your answers cannot be modified.
             </p>
 
             <div className="confirm-stat-grid">
@@ -480,20 +485,22 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
               </div>
             </div>
 
-            <div className="confirm-modal-actions">
+            <div className="modal-actions">
               <button
-                className="btn btn-outline"
+                type="button"
+                className="btn btn-outline btn-sm"
                 onClick={() => setShowConfirmSubmit(false)}
                 disabled={isSubmitting}
               >
                 Continue test
               </button>
               <button
-                className="btn btn-primary"
+                type="button"
+                className="btn btn-accent btn-sm"
                 onClick={submitExamOnBackend}
                 disabled={isSubmitting || hasPendingAnswers}
               >
-                {isSubmitting ? 'Submitting...' : hasPendingAnswers ? 'Saving...' : 'Submit exam'}
+                {isSubmitting ? 'Submitting' : hasPendingAnswers ? 'Saving' : 'Submit exam'}
               </button>
             </div>
           </div>
