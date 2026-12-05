@@ -52,7 +52,24 @@ function readSessions() {
 }
 
 function saveSessions(sessions) {
-  fs.writeFileSync(sessionsPath, JSON.stringify(sessions, null, 2));
+  // Write to a temp file and rename so a crash mid-write never leaves a truncated session file.
+  const tempPath = `${sessionsPath}.${process.pid}.tmp`;
+
+  try {
+    const fd = fs.openSync(tempPath, "w");
+
+    try {
+      fs.writeFileSync(fd, JSON.stringify(sessions, null, 2));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    fs.renameSync(tempPath, sessionsPath);
+  } catch (error) {
+    fs.rmSync(tempPath, { force: true, recursive: true });
+    throw error;
+  }
 }
 
 function makeSessionId(sessions) {
@@ -348,6 +365,10 @@ app.post("/exam/submit", (req, res) => {
   });
 });
 
-app.listen(PORT, HOST, () => {
-  console.log(`Exam backend running at http://${HOST}:${PORT}`);
-});
+module.exports = { readSessions, saveSessions };
+
+if (require.main === module) {
+  app.listen(PORT, HOST, () => {
+    console.log(`Exam backend running at http://${HOST}:${PORT}`);
+  });
+}
