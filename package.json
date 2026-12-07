@@ -9,6 +9,8 @@
     "dev": "vite",
     "start": "npm run vite:build && electron .",
     "vite:build": "vite build",
+    "dev:site": "vite --config apps/website/vite.config.js",
+    "build:site": "vite build --config apps/website/vite.config.js",
     "build": "npm run vite:build && electron-builder"
   },
   "build": {
