@@ -45,7 +45,7 @@ export default function Site() {
       <main id="top">
         <section className="hero">
           <p className="eyebrow">Desktop exam client</p>
-          <h1>Take a proctored exam on your own machine.</h1>
+          <h1>Take a proctored exam on your own machine</h1>
           <p className="hero-copy">
             ProctorDesk is a desktop application that runs a timed assessment in full screen while
             it captures your webcam and screen, and saves every answer as you go.
