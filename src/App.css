@@ -1,4 +1,4 @@
-/* App.css - Warm paper & ink exam client styles */
+/* App.css - Cool institutional exam client styles */
 
 .app-wrapper {
   display: flex;
@@ -510,7 +510,7 @@
   max-width: 200px;
   height: 120px;
   border-radius: 8px;
-  background-color: #1f1b16;
+  background-color: var(--text);
   object-fit: cover;
   margin-top: 12px;
   border: 1px solid var(--border);
@@ -543,7 +543,7 @@
   border-radius: 8px;
   z-index: 1000;
   border: 1px solid var(--border-strong);
-  background-color: #1f1b16;
+  background-color: var(--text);
   box-shadow: var(--shadow-sm);
 }
 
