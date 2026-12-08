@@ -1,4 +1,16 @@
-/* Marketing site. Reuses the app's tokens from src/index.css. */
+/* Marketing site. Keeps the warm paper palette independent of the exam client. */
+:root {
+  --bg: #f7f4ee;
+  --surface: #fdfbf7;
+  --raised: #efe9df;
+  --text: #1f1b16;
+  --text-secondary: #5e554a;
+  --text-muted: #7b7266;
+  --border: rgba(31, 27, 22, 0.1);
+  --border-strong: rgba(31, 27, 22, 0.2);
+  --shadow-sm: 0 1px 2px rgba(31, 27, 22, 0.05);
+  --shadow-md: 0 8px 24px rgba(31, 27, 22, 0.08);
+}
 
 .page {
   width: 100%;

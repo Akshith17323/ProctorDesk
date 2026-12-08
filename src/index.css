@@ -1,12 +1,12 @@
 :root {
-  --bg: #f7f4ee;
-  --surface: #fdfbf7;
-  --raised: #efe9df;
-  --text: #1f1b16;
-  --text-secondary: #5e554a;
-  --text-muted: #7b7266;
-  --border: rgba(31, 27, 22, 0.1);
-  --border-strong: rgba(31, 27, 22, 0.2);
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --raised: #eceff4;
+  --text: #111827;
+  --text-secondary: #4b5565;
+  --text-muted: #6b7487;
+  --border: rgba(17, 24, 39, 0.08);
+  --border-strong: rgba(17, 24, 39, 0.18);
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --accent-tint: rgba(29, 78, 216, 0.08);
@@ -22,8 +22,8 @@
   --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --shadow-sm: 0 1px 2px rgba(31, 27, 22, 0.05);
-  --shadow-md: 0 8px 24px rgba(31, 27, 22, 0.08);
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
+  --shadow-md: 0 8px 24px rgba(17, 24, 39, 0.06);
 }
 
 * {
@@ -112,7 +112,7 @@ input {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background-color: #322c24;
+  background-color: #1f2937;
 }
 
 .btn-accent {
@@ -143,7 +143,7 @@ input {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background-color: rgba(31, 27, 22, 0.44);
+  background-color: rgba(17, 24, 39, 0.44);
   display: flex;
   align-items: center;
   justify-content: center;
