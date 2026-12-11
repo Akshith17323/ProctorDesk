@@ -1,49 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Quiz from './components/Quiz/Quiz';
+import PermissionsModal from './components/PermissionsModal';
+import ResultsView from './components/ResultsView';
+import { useProctoring } from './hooks/useProctoring';
 import { apiFetch } from './api';
-import { captureCameraFrame, createSnapshotCaptureRunner } from './snapshots';
 import './App.css';
-
-function stopMediaStream(stream) {
-  if (!stream) return;
-  try {
-    stream.getTracks().forEach(track => {
-      try {
-        track.stop();
-      } catch {
-        // Ignore errors during track cleanup
-      }
-    });
-  } catch {
-    // Ignore errors during stream cleanup
-  }
-}
 
 function App() {
   const [studentName, setStudentName] = useState(() => localStorage.getItem('athena_studentName') || '');
   const [studentId, setStudentId] = useState(() => localStorage.getItem('athena_studentId') || '');
   const [isLoggedIn, setIsLoggedIn] = useState(() => !!localStorage.getItem('athena_studentName'));
-  const [violationCount, setViolationCount] = useState(0);
 
-  const [cameraEnabled, setCameraEnabled] = useState(false);
-  const [screenShared, setScreenShared] = useState(false);
-  const [folderSelected, setFolderSelected] = useState(false);
-  const [fullScreen, setFullScreen] = useState(false);
-
-  const [timer, setTimer] = useState('');
   const [sessionId, setSessionId] = useState(null);
   const [initialRemainingMs, setInitialRemainingMs] = useState();
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [restoreStatus, setRestoreStatus] = useState(() => localStorage.getItem('athena_sessionId') ? 'loading' : 'idle');
   const [isStartingExam, setIsStartingExam] = useState(false);
   const candidateGenerationRef = useRef(0);
-  const sessionIdRef = useRef(null);
   const sessionStartedAtRef = useRef(null);
   const isStartingExamRef = useRef(false);
-  const quizStartedRef = useRef(false);
   const noticeTimerRef = useRef(null);
-  const [runSnapshotCapture] = useState(() => createSnapshotCaptureRunner());
-  const [snapshotErrors, setSnapshotErrors] = useState({});
   const [notice, setNotice] = useState(null);
 
   const [quizStarted, setQuizStarted] = useState(false);
@@ -54,42 +30,41 @@ function App() {
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
 
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const screenStreamRef = useRef(null);
-
   const showNotice = useCallback((message, tone = 'error') => {
     setNotice({ message, tone });
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setNotice(null), 6000);
   }, []);
 
-  const recordViolation = useCallback((reason) => {
-    setViolationCount((c) => {
-      const next = c + 1;
-      showNotice(`${reason} (Warning #${next})`, 'warning');
-      return next;
-    });
-  }, [showNotice]);
-
-  useEffect(() => {
-    sessionIdRef.current = sessionId;
-    quizStartedRef.current = quizStarted;
-  }, [sessionId, quizStarted]);
-
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-      stopMediaStream(streamRef.current);
-      stopMediaStream(screenStreamRef.current);
     };
   }, []);
 
-  useEffect(() => {
-    if (videoRef.current && streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-    }
-  }, [quizStarted, showPermissionsModal]);
+  const {
+    videoRef,
+    cameraEnabled,
+    screenShared,
+    folderSelected,
+    fullScreen,
+    timer,
+    violationCount,
+    snapshotErrors,
+    clearSnapshotErrors,
+    getCameraAccess,
+    getScreenAccess,
+    handleSelectFolder,
+    enableFullScreen,
+    hasValidDisplaySetup,
+    stopMedia,
+    resetAll,
+  } = useProctoring({
+    sessionId,
+    quizStarted,
+    showPermissionsModal,
+    showNotice,
+  });
 
   // Restore session on load
   useEffect(() => {
@@ -143,216 +118,12 @@ function App() {
     return () => controller.abort();
   }, [restoreAttempt]);
 
-  // Anti-cheat: prevent right click
-  useEffect(() => {
-    const handleContextMenu = (e) => e.preventDefault();
-    window.addEventListener('contextmenu', handleContextMenu);
-    return () => window.removeEventListener('contextmenu', handleContextMenu);
-  }, []);
-
-  // Automatically check if application is already full screen
-  useEffect(() => {
-    async function checkFullscreenStatus() {
-      if (window.athena?.isFullScreen) {
-        try {
-          const isFs = await window.athena.isFullScreen();
-          if (isFs) setFullScreen(true);
-        } catch (err) {
-          console.error('Error checking fullscreen:', err);
-        }
-      } else if (document.fullscreenElement || window.innerHeight >= screen.availHeight) {
-        setFullScreen(true);
-      }
-    }
-    checkFullscreenStatus();
-
-    const removeElectronFsListener = window.athena?.registerListenerForFullscreenChange?.((isFs) => {
-      setFullScreen(isFs);
-      if (!isFs && quizStarted) {
-        recordViolation('Fullscreen mode exited');
-      }
-    });
-
-    const handleDomFsChange = () => {
-      if (!document.fullscreenElement) {
-        if (window.athena?.isFullScreen) {
-          window.athena.isFullScreen().then(isFs => {
-            setFullScreen(isFs);
-            if (!isFs && quizStarted) {
-              setViolationCount(c => c + 1);
-            }
-          });
-        } else {
-          setFullScreen(false);
-        }
-      } else {
-        setFullScreen(true);
-      }
-    };
-
-    document.addEventListener('fullscreenchange', handleDomFsChange);
-    return () => {
-      if (removeElectronFsListener) removeElectronFsListener();
-      document.removeEventListener('fullscreenchange', handleDomFsChange);
-    };
-  }, [quizStarted, recordViolation]);
-
-  const saveVideoScreenShots = useCallback(async () => {
-    const activeSessionId = sessionIdRef.current;
-    const isActive = () => quizStartedRef.current && sessionIdRef.current === activeSessionId;
-    if (!activeSessionId || !isActive()) return;
-
-    const onSlowCapture = (kind) => () => {
-      if (isActive()) {
-        setSnapshotErrors(previous => ({ ...previous, [kind]: 'Capture is delayed. Check the capture folder or contact your proctor.' }));
-      }
-    };
-
-    const screenCapture = runSnapshotCapture('screen', () => (
-      window.athena?.captureScreen?.(activeSessionId)
-    ), onSlowCapture('screen'));
-    const cameraCapture = runSnapshotCapture('camera', async () => {
-      const arrayBuffer = await captureCameraFrame(videoRef.current);
-      if (!arrayBuffer || !isActive()) return null;
-      return await window.athena?.storeCameraSnapImageOnDisk?.(arrayBuffer, activeSessionId);
-    }, onSlowCapture('camera'));
-
-    const [screenResult, cameraResult] = await Promise.allSettled([
-      screenCapture,
-      cameraCapture,
-    ]);
-
-    if (!isActive()) return;
-    for (const [kind, result] of [['screen', screenResult], ['camera', cameraResult]]) {
-      if (result.status === 'rejected') {
-        console.error(`Failed to capture ${kind} image:`, result.reason);
-        setSnapshotErrors(previous => ({ ...previous, [kind]: result.reason?.message || 'Capture failed. Contact your proctor.' }));
-      } else if (result.value) {
-        setSnapshotErrors(previous => {
-          const next = { ...previous };
-          delete next[kind];
-          return next;
-        });
-      }
-    }
-  }, [runSnapshotCapture]);
-
-  // Main IPC listeners
-  useEffect(() => {
-    const removeTimerTickListener = window.athena?.registerListenerForTimerTickFromMain?.((value) => {
-      if (quizStartedRef.current) setTimer(value);
-    }) || (() => {});
-    const removeCameraSnapListener = window.athena?.registerListenerForCameraSnapFromMain?.(saveVideoScreenShots) || (() => {});
-    const removeKeyboardListener = window.athena?.registerListenerForKeyboardInputFromMain?.((input) => {
-      console.log('Keyboard input intercepted from main:', input);
-    }) || (() => {});
-
-    const removeWindowBlurListener = window.athena?.registerListenerForWindowBlur?.(() => {
-      if (quizStarted) {
-        recordViolation('Window focus lost');
-      }
-    }) || (() => {});
-
-    return () => {
-      removeTimerTickListener();
-      removeCameraSnapListener();
-      removeKeyboardListener();
-      removeWindowBlurListener();
-    };
-  }, [quizStarted, saveVideoScreenShots, recordViolation]);
-
-  async function getCameraAccess() {
-    try {
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true });
-      }
-      stopMediaStream(streamRef.current);
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
-      setCameraEnabled(true);
-
-      const videoTrack = stream.getVideoTracks()[0];
-      if (videoTrack) {
-        videoTrack.onended = () => {
-          setCameraEnabled(false);
-          if (quizStartedRef.current) {
-            recordViolation('Camera disconnected');
-          }
-        };
-      }
-    } catch (error) {
-      console.error('Camera access failed:', error);
-      showNotice('Unable to access camera or microphone. Verify hardware permissions and connections.');
-    }
-  }
-
-  async function getScreenAccess() {
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-      stopMediaStream(screenStreamRef.current);
-      screenStreamRef.current = stream;
-      setScreenShared(true);
-
-      const screenTrack = stream.getVideoTracks()[0];
-      if (screenTrack) {
-        screenTrack.onended = () => {
-          setScreenShared(false);
-          screenStreamRef.current = null;
-          if (quizStartedRef.current) {
-            recordViolation('Screen share stopped');
-          }
-        };
-      }
-    } catch (error) {
-      console.error('Screen share access failed:', error);
-      showNotice('Unable to access screen share. Select your screen to continue.');
-    }
-  }
-
-  async function handleSelectFolder() {
-    try {
-      const path = await window.athena?.selectFolder?.();
-      if (path) setFolderSelected(true);
-    } catch (error) {
-      console.error(error);
-    }
-  }
-
-  async function enableFullScreen() {
-    try {
-      if (window.athena?.isFullScreen) {
-        const isFs = await window.athena.isFullScreen();
-        if (isFs) {
-          setFullScreen(true);
-          return;
-        }
-      }
-      if (document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
-      }
-      setFullScreen(true);
-    } catch (error) {
-      console.error(error);
-      setFullScreen(true);
-    }
-  }
-
-  async function hasValidDisplaySetup() {
-    if (!window.athena?.checkMultipleDisplays) return true;
-
-    const hasMultiple = await window.athena.checkMultipleDisplays();
-    if (hasMultiple) {
-      showNotice('Multiple displays detected. Disconnect external monitors before starting.', 'warning');
-      return false;
-    }
-
-    return true;
-  }
+  const isPermissionsReady = cameraEnabled
+    && screenShared
+    && folderSelected
+    && fullScreen
+    && studentName.trim()
+    && studentId.trim();
 
   async function startExamOnBackend() {
     if (!studentName.trim() || !studentId.trim()) {
@@ -387,7 +158,7 @@ function App() {
         setInitialRemainingMs(data.remainingMs);
         const startedAt = data.startedAt || new Date().toISOString();
         sessionStartedAtRef.current = startedAt;
-        setSnapshotErrors({});
+        clearSnapshotErrors();
         setQuizStarted(true);
         setShowPermissionsModal(false);
         localStorage.setItem('athena_sessionId', data.sessionId);
@@ -407,8 +178,6 @@ function App() {
     }
   }
 
-  const isPermissionsReady = cameraEnabled && screenShared && folderSelected && fullScreen && studentName.trim() && studentId.trim();
-
   async function resumeExamSession() {
     if (!isPermissionsReady) {
       setShowPermissionsModal(true);
@@ -418,7 +187,7 @@ function App() {
     const candidateGeneration = candidateGenerationRef.current;
     if (!await hasValidDisplaySetup() || candidateGenerationRef.current !== candidateGeneration) return;
 
-    setSnapshotErrors({});
+    clearSnapshotErrors();
     setQuizStarted(true);
     setShowPermissionsModal(false);
     await window.athena?.startTimerOnMain?.(sessionStartedAtRef.current);
@@ -441,16 +210,9 @@ function App() {
   async function handleSwitchUser(event) {
     event.stopPropagation();
     candidateGenerationRef.current += 1;
-    sessionIdRef.current = null;
     sessionStartedAtRef.current = null;
-    quizStartedRef.current = false;
     isStartingExamRef.current = false;
-    stopMediaStream(streamRef.current);
-    streamRef.current = null;
-    stopMediaStream(screenStreamRef.current);
-    screenStreamRef.current = null;
-    setCameraEnabled(false);
-    setScreenShared(false);
+    resetAll();
     localStorage.removeItem('athena_studentName');
     localStorage.removeItem('athena_studentId');
     localStorage.removeItem('athena_sessionId');
@@ -462,9 +224,6 @@ function App() {
     setRestoredAnswers({});
     setExamResults(null);
     setQuizStarted(false);
-    setViolationCount(0);
-    setTimer('');
-    setSnapshotErrors({});
     setIsStartingExam(false);
     setShowPermissionsModal(false);
     setShowRulesModal(false);
@@ -477,17 +236,11 @@ function App() {
   }
 
   const finishExam = useCallback((results) => {
-    quizStartedRef.current = false;
-    stopMediaStream(streamRef.current);
-    streamRef.current = null;
-    stopMediaStream(screenStreamRef.current);
-    screenStreamRef.current = null;
-    setCameraEnabled(false);
-    setScreenShared(false);
+    stopMedia();
     window.athena?.stopTimerOnMain?.().catch(error => console.error('Failed to stop exam timer:', error));
     setExamResults(results);
     setQuizStarted(false);
-  }, []);
+  }, [stopMedia]);
 
   const initials = studentName
     .split(' ')
@@ -509,7 +262,7 @@ function App() {
       <div className="navbar-left">
         <span className="brand-wordmark">Athena</span>
         <div className="cohort-badge">
-          <span>Cohort NST'24 CS+AI</span>
+          <span>Cohort NST&apos;24 CS+AI</span>
         </div>
       </div>
 
@@ -572,62 +325,20 @@ function App() {
       <div className="app-wrapper">
         {noticeBanner}
         {navbar}
-
-        <main className="main-container">
-          <div className="results-card">
-            <h2 className="results-title">Assessment summary</h2>
-            <p className="results-candidate">
-              Candidate: <strong>{studentName}</strong> ({studentId})
-            </p>
-            {examResults.remainingMs === 0 && (
-              <p className="results-warning-note" role="status">Time expired. Your exam was submitted automatically.</p>
-            )}
-
-            <div className="results-grid">
-              <div className="result-stat-box">
-                <div className="stat-label">Attempted</div>
-                <div className="stat-val">{examResults.attempted}</div>
-              </div>
-              <div className="result-stat-box stat-correct">
-                <div className="stat-label">Correct</div>
-                <div className="stat-val">{examResults.correct}</div>
-              </div>
-              <div className="result-stat-box stat-wrong">
-                <div className="stat-label">Incorrect</div>
-                <div className="stat-val">{examResults.wrong}</div>
-              </div>
-            </div>
-
-            {violationCount > 0 && (
-              <div className="results-warning-note">
-                Proctoring warnings recorded: <strong>{violationCount}</strong>
-              </div>
-            )}
-
-            <div className="results-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setExamResults(null);
-                  setSessionId(null);
-                  sessionStartedAtRef.current = null;
-                  setRestoredAnswers({});
-                  localStorage.removeItem('athena_sessionId');
-                }}
-              >
-                Start new exam
-              </button>
-              <button
-                type="button"
-                className="btn btn-outline"
-                onClick={() => window.athena?.exitExam?.(false)}
-              >
-                Exit app
-              </button>
-            </div>
-          </div>
-        </main>
+        <ResultsView
+          studentName={studentName}
+          studentId={studentId}
+          examResults={examResults}
+          violationCount={violationCount}
+          onStartNew={() => {
+            setExamResults(null);
+            setSessionId(null);
+            sessionStartedAtRef.current = null;
+            setRestoredAnswers({});
+            localStorage.removeItem('athena_sessionId');
+          }}
+          onExit={() => window.athena?.exitExam?.(false)}
+        />
       </div>
     );
   }
@@ -832,120 +543,26 @@ function App() {
       </main>
 
       {showPermissionsModal && (
-        <div className="modal-overlay">
-          <div className="modal-box">
-            <div className="modal-header">
-              <div>
-                <h3>Required permissions</h3>
-                <p>The proctoring system verifies your environment before starting.</p>
-              </div>
-              <button type="button" className="modal-close-btn" aria-label="Close modal" onClick={() => setShowPermissionsModal(false)}>×</button>
-            </div>
-
-            <div className="permission-step">
-              <div className="permission-step-header">
-                <span className="permission-step-title">Candidate details</span>
-                <span className={`permission-step-status ${studentName.trim() && studentId.trim() ? 'status-granted' : 'status-pending'}`}>
-                  {studentName.trim() && studentId.trim() ? 'Ready' : 'Required'}
-                </span>
-              </div>
-              <p className="permission-step-desc">Enter your official identification information.</p>
-              <div className="input-row">
-                <input
-                  type="text"
-                  placeholder="Full name"
-                  className="text-input"
-                  value={studentName}
-                  onChange={e => setStudentName(e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder="Student ID"
-                  className="text-input"
-                  value={studentId}
-                  onChange={e => setStudentId(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="permission-step">
-              <div className="permission-step-header">
-                <span className="permission-step-title">1. Camera and audio</span>
-                <span className={`permission-step-status ${cameraEnabled ? 'status-granted' : 'status-pending'}`}>
-                  {cameraEnabled ? 'Connected' : 'Pending'}
-                </span>
-              </div>
-              <p className="permission-step-desc">
-                Continuous camera and microphone verification is required for proctoring.
-              </p>
-              <button type="button" className="btn btn-outline btn-sm" disabled={cameraEnabled} onClick={getCameraAccess}>
-                {cameraEnabled ? 'Hardware active' : 'Connect camera and mic'}
-              </button>
-              {cameraEnabled && (
-                <video ref={videoRef} autoPlay playsInline className="video-thumb" />
-              )}
-            </div>
-
-            <div className="permission-step">
-              <div className="permission-step-header">
-                <span className="permission-step-title">2. Display screen capture</span>
-                <span className={`permission-step-status ${screenShared ? 'status-granted' : 'status-pending'}`}>
-                  {screenShared ? 'Connected' : 'Pending'}
-                </span>
-              </div>
-              <p className="permission-step-desc">
-                Screen sharing enables periodic audit captures during the exam.
-              </p>
-              <button type="button" className="btn btn-outline btn-sm" disabled={screenShared} onClick={getScreenAccess}>
-                {screenShared ? 'Display stream active' : 'Enable screen share'}
-              </button>
-            </div>
-
-            <div className="permission-step">
-              <div className="permission-step-header">
-                <span className="permission-step-title">3. Local snapshot storage</span>
-                <span className={`permission-step-status ${folderSelected ? 'status-granted' : 'status-pending'}`}>
-                  {folderSelected ? 'Configured' : 'Pending'}
-                </span>
-              </div>
-              <p className="permission-step-desc">
-                Select a local directory where audit frames will be retained.
-              </p>
-              <button type="button" className="btn btn-outline btn-sm" disabled={folderSelected} onClick={handleSelectFolder}>
-                {folderSelected ? 'Storage configured' : 'Select directory'}
-              </button>
-            </div>
-
-            <div className="permission-step">
-              <div className="permission-step-header">
-                <span className="permission-step-title">4. Full-screen lock</span>
-                <span className={`permission-step-status ${fullScreen ? 'status-granted' : 'status-pending'}`}>
-                  {fullScreen ? 'Active' : 'Pending'}
-                </span>
-              </div>
-              <p className="permission-step-desc">
-                The assessment must run in full-screen mode to prevent background activity.
-              </p>
-              <button type="button" className="btn btn-outline btn-sm" disabled={fullScreen} onClick={enableFullScreen}>
-                {fullScreen ? 'Full-screen active' : 'Enter full-screen'}
-              </button>
-            </div>
-
-            <div className="modal-actions">
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowPermissionsModal(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-accent btn-sm"
-                disabled={!isPermissionsReady || isStartingExam}
-                onClick={sessionId ? resumeExamSession : startExamOnBackend}
-              >
-                {isStartingExam ? 'Launching' : sessionId ? 'Resume examination' : 'Start examination'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <PermissionsModal
+          studentName={studentName}
+          onStudentNameChange={setStudentName}
+          studentId={studentId}
+          onStudentIdChange={setStudentId}
+          cameraEnabled={cameraEnabled}
+          onGetCameraAccess={getCameraAccess}
+          videoRef={videoRef}
+          screenShared={screenShared}
+          onGetScreenAccess={getScreenAccess}
+          folderSelected={folderSelected}
+          onSelectFolder={handleSelectFolder}
+          fullScreen={fullScreen}
+          onEnableFullScreen={enableFullScreen}
+          isPermissionsReady={isPermissionsReady}
+          isStartingExam={isStartingExam}
+          isResuming={Boolean(sessionId)}
+          onClose={() => setShowPermissionsModal(false)}
+          onConfirm={sessionId ? resumeExamSession : startExamOnBackend}
+        />
       )}
 
       {showRulesModal && (
