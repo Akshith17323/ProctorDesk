@@ -32,6 +32,9 @@ function App() {
 
   const [timer, setTimer] = useState('');
   const [sessionId, setSessionId] = useState(null);
+  const [initialRemainingMs, setInitialRemainingMs] = useState();
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [restoreStatus, setRestoreStatus] = useState(() => localStorage.getItem('athena_sessionId') ? 'loading' : 'idle');
   const [isStartingExam, setIsStartingExam] = useState(false);
   const candidateGenerationRef = useRef(0);
   const sessionIdRef = useRef(null);
@@ -90,48 +93,55 @@ function App() {
 
   // Restore session on load
   useEffect(() => {
-    const candidateGeneration = candidateGenerationRef.current;
     const storedSessionId = localStorage.getItem('athena_sessionId');
-    if (storedSessionId) {
-      apiFetch(`/exam/session/${storedSessionId}`)
-        .then(res => {
-          if (!res.ok) throw new Error('Session not found');
-          return res.json();
-        })
-        .then(data => {
-          if (candidateGenerationRef.current !== candidateGeneration) return;
+    if (!storedSessionId) return;
 
-          if (data.name && data.userId) {
-            setStudentName(data.name);
-            setStudentId(data.userId);
-            setIsLoggedIn(true);
-            localStorage.setItem('athena_studentName', data.name);
-            localStorage.setItem('athena_studentId', data.userId);
-          }
+    const candidateGeneration = candidateGenerationRef.current;
+    const controller = new AbortController();
+    const isCurrent = () => !controller.signal.aborted && candidateGenerationRef.current === candidateGeneration;
 
-          if (data.status === 'in-progress') {
-            setSessionId(storedSessionId);
-            sessionStartedAtRef.current = data.startedAt || null;
-            const newAnswers = {};
-            data.answers.forEach(ans => {
-              newAnswers[ans.questionId] = ans.selectedAnswer;
-            });
-            setRestoredAnswers(newAnswers);
-          } else if (data.status === 'submitted') {
-            setExamResults({
-              attempted: data.attempted,
-              correct: data.correct,
-              wrong: data.wrong
-            });
-          }
-        })
-        .catch(err => {
-          if (candidateGenerationRef.current !== candidateGeneration) return;
-          console.error('Failed to restore session:', err);
+    async function restoreSession() {
+      try {
+        const res = await apiFetch(`/exam/session/${storedSessionId}`, { signal: controller.signal, timeoutMs: 5000 });
+        const data = await res.json();
+        if (!isCurrent()) return;
+
+        if (res.status === 404 && data?.message === 'Session not found') {
           localStorage.removeItem('athena_sessionId');
-        });
+          setRestoreStatus('idle');
+          return;
+        }
+        if (!res.ok) throw new Error(`Restore failed with status ${res.status}`);
+
+        if (data.status === 'in-progress' && Array.isArray(data.answers)) {
+          setRestoredAnswers(Object.fromEntries(data.answers.map(answer => [answer.questionId, answer.selectedAnswer])));
+          sessionStartedAtRef.current = data.startedAt || null;
+          setInitialRemainingMs(data.remainingMs);
+          setSessionId(storedSessionId);
+        } else if (data.status === 'submitted') {
+          setExamResults(data);
+        } else {
+          throw new Error('Invalid session response');
+        }
+
+        if (data.name && data.userId) {
+          setStudentName(data.name);
+          setStudentId(data.userId);
+          setIsLoggedIn(true);
+          localStorage.setItem('athena_studentName', data.name);
+          localStorage.setItem('athena_studentId', data.userId);
+        }
+        setRestoreStatus('idle');
+      } catch (error) {
+        if (!isCurrent()) return;
+        console.error('Failed to restore session:', error);
+        setRestoreStatus('error');
+      }
     }
-  }, []);
+
+    restoreSession();
+    return () => controller.abort();
+  }, [restoreAttempt]);
 
   // Anti-cheat: prevent right click
   useEffect(() => {
@@ -374,6 +384,7 @@ function App() {
 
       if (response.ok) {
         setSessionId(data.sessionId);
+        setInitialRemainingMs(data.remainingMs);
         const startedAt = data.startedAt || new Date().toISOString();
         sessionStartedAtRef.current = startedAt;
         setSnapshotErrors({});
@@ -447,6 +458,7 @@ function App() {
     setStudentId('');
     setIsLoggedIn(false);
     setSessionId(null);
+    setRestoreStatus('idle');
     setRestoredAnswers({});
     setExamResults(null);
     setQuizStarted(false);
@@ -463,6 +475,19 @@ function App() {
       console.error('Failed to stop exam timer:', error);
     }
   }
+
+  const finishExam = useCallback((results) => {
+    quizStartedRef.current = false;
+    stopMediaStream(streamRef.current);
+    streamRef.current = null;
+    stopMediaStream(screenStreamRef.current);
+    screenStreamRef.current = null;
+    setCameraEnabled(false);
+    setScreenShared(false);
+    window.athena?.stopTimerOnMain?.().catch(error => console.error('Failed to stop exam timer:', error));
+    setExamResults(results);
+    setQuizStarted(false);
+  }, []);
 
   const initials = studentName
     .split(' ')
@@ -554,6 +579,9 @@ function App() {
             <p className="results-candidate">
               Candidate: <strong>{studentName}</strong> ({studentId})
             </p>
+            {examResults.remainingMs === 0 && (
+              <p className="results-warning-note" role="status">Time expired. Your exam was submitted automatically.</p>
+            )}
 
             <div className="results-grid">
               <div className="result-stat-box">
@@ -628,21 +656,11 @@ function App() {
           studentName={studentName}
           studentId={studentId}
           timer={timer}
+          initialRemainingMs={initialRemainingMs}
           violationCount={violationCount}
           restoredAnswers={restoredAnswers}
           onNotify={showNotice}
-          onFinish={(results) => {
-            quizStartedRef.current = false;
-            stopMediaStream(streamRef.current);
-            streamRef.current = null;
-            stopMediaStream(screenStreamRef.current);
-            screenStreamRef.current = null;
-            setCameraEnabled(false);
-            setScreenShared(false);
-            window.athena?.stopTimerOnMain?.();
-            setExamResults(results);
-            setQuizStarted(false);
-          }}
+          onFinish={finishExam}
         />
       </div>
     );
@@ -654,7 +672,24 @@ function App() {
       {navbar}
 
       <main className="main-container">
-        {!isLoggedIn ? (
+        {restoreStatus !== 'idle' ? (
+          <div className="login-container">
+            <h2 className="login-title">Restore examination</h2>
+            {restoreStatus === 'loading' ? (
+              <p className="login-subtitle" role="status">Looking up your saved attempt…</p>
+            ) : (
+              <>
+                <p className="login-subtitle" role="alert">Could not restore your attempt. Check your connection and retry. Your saved attempt ID was kept.</p>
+                <button type="button" className="btn btn-primary btn-lg" onClick={() => {
+                  setRestoreStatus('loading');
+                  setRestoreAttempt(attempt => attempt + 1);
+                }}>
+                  Retry restore
+                </button>
+              </>
+            )}
+          </div>
+        ) : !isLoggedIn ? (
           <div className="login-container">
             <h2 className="login-title">Candidate sign in</h2>
             <p className="login-subtitle">Enter your name and student ID to access the examination portal.</p>

@@ -90,7 +90,9 @@ Content-Type: application/json
 ```json
 {
   "message": "Exam session started",
-  "sessionId": "session-550e8400-e29b-41d4-a716-446655440000"
+  "sessionId": "session-550e8400-e29b-41d4-a716-446655440000",
+  "startedAt": "2026-12-11T08:00:00.000Z",
+  "remainingMs": 1800000
 }
 ```
 
@@ -195,6 +197,24 @@ GET /exam/session/session-550e8400-e29b-41d4-a716-446655440000
 
 This returns the current exam progress and selected answers. While a session is in progress, it omits per-answer correctness and the `correct`/`wrong` totals. Final totals become available after submission.
 
+### Check in during a timed attempt
+
+The desktop starts the clock once questions are ready and sends `POST /exam/heartbeat`
+with `{ "sessionId": "..." }` about every five seconds and at zero. The response
+is the same session view as the restore route, including the last saved `remainingMs`.
+Reads of the restore route don't change the timer.
+
+New attempts get 30 minutes. The server uses its own clock to count time between
+contacts. If more than ten seconds pass without a checkpoint, the next check-in
+resumes from the last saved time rather than charging the gap. Shorter gaps can
+still count. Timer checkpoints and answer changes use the same atomic session save.
+
+A timed attempt needs a recent check-in before answers can be changed or the exam
+submitted manually (`409` otherwise). When connected time reaches zero, the server
+saves the submission and rejects any further edits. Existing untimed attempts
+don't need check-ins. Use a timer-aware desktop client with this backend for new
+attempts.
+
 ## 7. Submit Exam
 
 ```http
@@ -223,7 +243,7 @@ Example response:
 
 Submission is idempotent. The first successful request marks the session as submitted and records `submittedAt`. Repeating the request returns `200` with the same saved result without rewriting the session or its original submission time, including after a backend restart.
 
-The original submission time is available through `GET /exam/session/:sessionId`. Submitted sessions no longer accept answer updates or clears.
+The original submission time is available through `GET /exam/session/:sessionId`. Submitted sessions no longer accept answer updates or clears. A timed result includes `remainingMs`; zero means time expired.
 
 ## Important Teaching Point
 

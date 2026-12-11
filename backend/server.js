@@ -7,6 +7,8 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "127.0.0.1";
 const API_TOKEN = process.env.API_TOKEN;
+const EXAM_DURATION_MS = 30 * 60 * 1000;
+const CHECK_IN_GRACE_MS = 10_000;
 
 if (typeof API_TOKEN !== "string" || API_TOKEN.length < 32) {
   throw new Error("API_TOKEN must be configured with at least 32 characters");
@@ -100,6 +102,7 @@ function sessionForStudent(session) {
     startedAt: session.startedAt,
     submittedAt: session.submittedAt,
     status: session.status,
+    remainingMs: session.remainingMs,
     attempted: session.attempted,
     answers: session.answers.map((answer) => ({
       questionId: answer.questionId,
@@ -120,6 +123,33 @@ function refreshSessionStats(session) {
   session.attempted = session.answers.length;
   session.correct = session.answers.filter((answer) => answer.isCorrect).length;
   session.wrong = session.attempted - session.correct;
+}
+
+function timeSinceCheckIn(session, now) {
+  return session.lastCheckInAt === null ? Infinity : Math.max(0, now - session.lastCheckInAt);
+}
+
+function submitSession(session, now) {
+  session.status = "submitted";
+  session.submittedAt = new Date(now).toISOString();
+}
+
+function checkpointTimer(session, now) {
+  if (session.remainingMs === undefined || session.status !== "in-progress") return;
+
+  const elapsed = timeSinceCheckIn(session, now);
+  // shortcut: short outages count as connected time; revisit if exams need stricter outage accounting.
+  if (elapsed <= CHECK_IN_GRACE_MS) {
+    session.remainingMs = Math.max(0, session.remainingMs - elapsed);
+  }
+  session.lastCheckInAt = now;
+  if (session.remainingMs === 0) submitSession(session, now);
+}
+
+function requireRecentCheckIn(session, now, res) {
+  if (session.remainingMs === undefined || timeSinceCheckIn(session, now) <= CHECK_IN_GRACE_MS) return true;
+  res.status(409).json({ message: "Exam timer is paused. Reconnect before making changes." });
+  return false;
 }
 
 function parseQuestionId(value) {
@@ -156,6 +186,8 @@ app.post("/exam/start", (req, res) => {
     startedAt: new Date().toISOString(),
     submittedAt: null,
     status: "in-progress",
+    remainingMs: EXAM_DURATION_MS,
+    lastCheckInAt: null,
     attempted: 0,
     correct: 0,
     wrong: 0,
@@ -169,6 +201,7 @@ app.post("/exam/start", (req, res) => {
     message: "Exam session started",
     sessionId: session.sessionId,
     startedAt: session.startedAt,
+    remainingMs: session.remainingMs,
   });
 });
 
@@ -233,6 +266,15 @@ function resolveActiveAnswerTarget(req, res, requireSelectedAnswer = false) {
     res.status(400).json({
       message: `selectedAnswer must be an integer between 0 and ${question.options.length - 1}`,
     });
+    return null;
+  }
+
+  const now = Date.now();
+  if (!requireRecentCheckIn(session, now, res)) return null;
+  checkpointTimer(session, now);
+  if (session.status === "submitted") {
+    saveSessions(sessions);
+    res.status(409).json({ message: "Time expired. The exam was submitted." });
     return null;
   }
 
@@ -311,6 +353,25 @@ app.get("/exam/session/:sessionId", (req, res) => {
   res.json(sessionForStudent(session));
 });
 
+// Checkpoint a connected exam, or resume the last checkpoint after a gap.
+app.post("/exam/heartbeat", (req, res) => {
+  const { sessionId } = req.body || {};
+  if (typeof sessionId !== "string" || !sessionId) {
+    return res.status(400).json({ message: "sessionId is required" });
+  }
+
+  const sessions = readSessions();
+  const session = sessions.find((item) => item.sessionId === sessionId);
+  if (!session) return res.status(404).json({ message: "Session not found" });
+
+  if (session.status === "in-progress" && session.remainingMs !== undefined) {
+    checkpointTimer(session, Date.now());
+    saveSessions(sessions);
+  }
+
+  res.json(sessionForStudent(session));
+});
+
 // Submit the whole exam
 app.post("/exam/submit", (req, res) => {
   const { sessionId } = req.body || {};
@@ -331,9 +392,10 @@ app.post("/exam/submit", (req, res) => {
 
   // Retries return the saved result without changing the original submission time.
   if (session.status !== "submitted") {
-    session.status = "submitted";
-    session.submittedAt = new Date().toISOString();
-
+    const now = Date.now();
+    if (!requireRecentCheckIn(session, now, res)) return;
+    checkpointTimer(session, now);
+    if (session.status !== "submitted") submitSession(session, now);
     saveSessions(sessions);
   }
 
@@ -343,11 +405,12 @@ app.post("/exam/submit", (req, res) => {
       attempted: session.attempted,
       correct: session.correct,
       wrong: session.wrong,
+      remainingMs: session.remainingMs,
     },
   });
 });
 
-module.exports = { readSessions, saveSessions };
+module.exports = { app, readSessions, saveSessions };
 
 if (require.main === module) {
   app.listen(PORT, HOST, () => {
