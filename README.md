@@ -66,6 +66,17 @@ The Electron Builder file list is an allowlist containing only the Electron
 entry point, preload and snapshot modules, the compiled UI, and package metadata.
 `backend/`, grading files, and session records are not copied into desktop artifacts.
 
+## Exam countdown and recovery
+
+New attempts have 30 minutes of connected exam time. The desktop locks answer
+editing when it loses contact with the exam server and restores the server's saved
+time and answers on reconnect. Brief gaps may count toward the time limit. At zero,
+the server submits the exam and the desktop leaves the results visible.
+
+Deploy the updated server and client together for new timed attempts. See the
+[backend API guide](backend/README.md#check-in-during-a-timed-attempt) for the checks
+that govern pausing and submission.
+
 ## Proctoring snapshot storage
 
 Snapshots are bounded JPEGs (at most 1280 × 720, 75% quality and 2 MiB per image).

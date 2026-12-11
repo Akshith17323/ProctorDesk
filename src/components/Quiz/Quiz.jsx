@@ -1,8 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { apiFetch } from '../../api';
 import './Quiz.css';
 
 const QUESTION_LOAD_TIMEOUT_MS = 15000;
+const CHECK_IN_INTERVAL_MS = 5000;
+const CHECK_IN_TIMEOUT_MS = 4000;
 
 function formatTime(totalSeconds) {
   if (totalSeconds === null || totalSeconds === undefined || totalSeconds === '') return '00:00';
@@ -13,7 +15,8 @@ function formatTime(totalSeconds) {
   return `${String(mins).padStart(2, '0')}:${String(remainingSecs).padStart(2, '0')}`;
 }
 
-export default function Quiz({ sessionId, timer, violationCount = 0, restoredAnswers, onNotify, onFinish }) {
+export default function Quiz({ sessionId, timer, initialRemainingMs, violationCount = 0, restoredAnswers, onNotify, onFinish }) {
+  const isTimed = Number.isFinite(initialRemainingMs);
   const [questions, setQuestions] = useState([]);
   const [questionLoadState, setQuestionLoadState] = useState({ status: 'loading', message: '' });
   const [questionLoadAttempt, setQuestionLoadAttempt] = useState(0);
@@ -24,8 +27,21 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
   const [pendingQuestionIds, setPendingQuestionIds] = useState(() => new Set());
   const [showPalette, setShowPalette] = useState(false);
   const [showConfirmSubmit, setShowConfirmSubmit] = useState(false);
+  const [clockConnected, setClockConnected] = useState(false);
+  const [remainingSeconds, setRemainingSeconds] = useState(() => isTimed ? Math.ceil(initialRemainingMs / 1000) : null);
   const pendingQuestionIdsRef = useRef(new Set());
   const isSubmittingRef = useRef(false);
+  const clockRef = useRef(null);
+  const answerRevisionRef = useRef(0);
+
+  const pauseClock = useCallback(() => {
+    const checkpoint = clockRef.current;
+    clockRef.current = null;
+    answerRevisionRef.current += 1;
+    if (checkpoint) setRemainingSeconds(Math.ceil(checkpoint.remainingMs / 1000));
+    setClockConnected(false);
+    setShowConfirmSubmit(false);
+  }, []);
 
   const notify = (message, tone = 'error') => {
     if (onNotify) {
@@ -95,12 +111,73 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
     };
   }, [questionLoadAttempt]);
 
+  useEffect(() => {
+    if (!isTimed || questionLoadState.status !== 'ready') return;
+
+    const controller = new AbortController();
+    let nextCheckIn;
+
+    async function checkIn() {
+      const answerRevision = answerRevisionRef.current;
+      let delay = CHECK_IN_INTERVAL_MS;
+      try {
+        const res = await apiFetch('/exam/heartbeat', {
+          method: 'POST',
+          body: JSON.stringify({ sessionId }),
+          signal: controller.signal,
+          timeoutMs: CHECK_IN_TIMEOUT_MS,
+        });
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (!res.ok) throw new Error(`Check-in failed with status ${res.status}`);
+        if (data?.status === 'submitted') {
+          onFinish(data);
+          return;
+        }
+        if (data?.status !== 'in-progress' || !Number.isFinite(data.remainingMs) || data.remainingMs <= 0 || !Array.isArray(data.answers)) {
+          throw new Error('Invalid timer checkpoint');
+        }
+
+        // An older check-in can predate the outcome of an in-flight answer save.
+        const canRestore = pendingQuestionIdsRef.current.size === 0 && answerRevision === answerRevisionRef.current;
+        if (clockRef.current || canRestore) {
+          if (!clockRef.current) {
+            setAnswers(Object.fromEntries(data.answers.map(answer => [answer.questionId, answer.selectedAnswer])));
+          }
+          clockRef.current = { remainingMs: data.remainingMs, endsAt: performance.now() + data.remainingMs };
+          setRemainingSeconds(Math.ceil(data.remainingMs / 1000));
+          setClockConnected(true);
+        }
+        delay = Math.min(delay, data.remainingMs);
+      } catch {
+        if (controller.signal.aborted) return;
+        pauseClock();
+      }
+      nextCheckIn = setTimeout(checkIn, delay);
+    }
+
+    const displayTick = setInterval(() => {
+      if (clockRef.current) {
+        setRemainingSeconds(Math.max(0, Math.ceil((clockRef.current.endsAt - performance.now()) / 1000)));
+      }
+    }, 250);
+    checkIn();
+    return () => {
+      controller.abort();
+      clearInterval(displayTick);
+      clearTimeout(nextCheckIn);
+    };
+  }, [isTimed, questionLoadState.status, sessionId, onFinish, pauseClock]);
+
+  const clockLocked = isTimed && (!clockConnected || remainingSeconds === 0);
+
   function retryQuestions() {
     setQuestionLoadState({ status: 'loading', message: '' });
     setQuestionLoadAttempt(attempt => attempt + 1);
   }
 
   function markQuestionPending(questionId, isPending) {
+    answerRevisionRef.current += 1;
     if (isPending) {
       pendingQuestionIdsRef.current.add(questionId);
     } else {
@@ -130,7 +207,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
   }
 
   async function handleAnswerSelect(questionId, selectedAnswerIndex) {
-    if (isSubmittingRef.current || pendingQuestionIdsRef.current.has(questionId)) return;
+    if (clockLocked || isSubmittingRef.current || pendingQuestionIdsRef.current.has(questionId)) return;
 
     const previousAnswer = answers[questionId];
     markQuestionPending(questionId, true);
@@ -140,6 +217,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       const res = await apiFetch('/exam/answer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        timeoutMs: isTimed ? CHECK_IN_TIMEOUT_MS : undefined,
         body: JSON.stringify({
           sessionId,
           questionId,
@@ -148,10 +226,12 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       });
       const data = await responseData(res);
       if (!res.ok) {
+        if (isTimed) pauseClock();
         notify(data.message || 'Could not save the answer');
         restoreAnswer(questionId, previousAnswer);
       }
     } catch (err) {
+      if (isTimed) pauseClock();
       console.error('Network error submitting answer:', err);
       notify('Could not save the answer. Check the backend connection and try again.');
       restoreAnswer(questionId, previousAnswer);
@@ -161,7 +241,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
   }
 
   async function handleClearSelection(questionId) {
-    if (isSubmittingRef.current || pendingQuestionIdsRef.current.has(questionId)) return;
+    if (clockLocked || isSubmittingRef.current || pendingQuestionIdsRef.current.has(questionId)) return;
 
     const previousAnswer = answers[questionId];
     if (previousAnswer === undefined) return;
@@ -173,14 +253,17 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       const res = await apiFetch('/exam/answer/clear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        timeoutMs: isTimed ? CHECK_IN_TIMEOUT_MS : undefined,
         body: JSON.stringify({ sessionId, questionId })
       });
       const data = await responseData(res);
       if (!res.ok) {
+        if (isTimed) pauseClock();
         notify(data.message || 'Could not clear the answer');
         restoreAnswer(questionId, previousAnswer);
       }
     } catch (err) {
+      if (isTimed) pauseClock();
       console.error('Network error clearing answer:', err);
       notify('Could not clear the answer. Check the backend connection and try again.');
       restoreAnswer(questionId, previousAnswer);
@@ -197,7 +280,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
   }
 
   async function submitExamOnBackend() {
-    if (isSubmittingRef.current) return;
+    if (clockLocked || isSubmittingRef.current) return;
     if (pendingQuestionIdsRef.current.size > 0) {
       notify('Wait for the current answer to finish saving.', 'warning');
       return;
@@ -209,17 +292,20 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       const res = await apiFetch('/exam/submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        timeoutMs: isTimed ? CHECK_IN_TIMEOUT_MS : undefined,
         body: JSON.stringify({ sessionId })
       });
       const data = await responseData(res);
       if (res.ok) {
         onFinish(data.result);
       } else {
+        if (isTimed) pauseClock();
         notify(`Failed to submit exam: ${data.message}`);
         isSubmittingRef.current = false;
         setIsSubmitting(false);
       }
     } catch (err) {
+      if (isTimed) pauseClock();
       console.error('Failed to submit exam:', err);
       notify('Could not submit the exam. Check the backend connection and try again.');
       isSubmittingRef.current = false;
@@ -275,16 +361,16 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
             </div>
           )}
 
-          <div className="quiz-timer-badge" title="Proctoring active">
+          <div className="quiz-timer-badge" title={isTimed ? 'Exam time remaining' : 'Proctoring active'}>
             <span className="live-dot" aria-hidden="true" />
-            <span>{formatTime(timer)}</span>
+            <span>{formatTime(isTimed ? remainingSeconds : timer)}</span>
           </div>
 
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={() => setShowConfirmSubmit(true)}
-            disabled={isSubmitting || hasPendingAnswers}
+            disabled={clockLocked || isSubmitting || hasPendingAnswers}
           >
             {hasPendingAnswers ? 'Saving' : 'Finish exam'}
           </button>
@@ -292,6 +378,11 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
       </header>
 
       <main className="quiz-body">
+        {clockLocked && (
+          <p className="quiz-load-message quiz-clock-status" role="status">
+            {clockConnected ? 'Time is up. Confirming submission…' : 'Waiting for the exam server. Answers are locked until it reconnects.'}
+          </p>
+        )}
         <div className="question-subbar">
           <div className="question-counter">
             Question {currentIndex + 1} of {totalQuestions}
@@ -313,7 +404,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
             <button
               type="button"
               className="btn-clear"
-              disabled={selectedOptIndex === undefined || currentQuestionPending || isSubmitting}
+              disabled={clockLocked || selectedOptIndex === undefined || currentQuestionPending || isSubmitting}
               onClick={() => handleClearSelection(currentQuestion.id)}
             >
               {currentQuestionPending ? 'Saving' : 'Clear choice'}
@@ -348,7 +439,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
                   key={optIdx}
                   type="button"
                   className={`option-card ${isSelected ? 'selected' : ''}`}
-                  disabled={currentQuestionPending || isSubmitting}
+                  disabled={clockLocked || currentQuestionPending || isSubmitting}
                   onClick={() => handleAnswerSelect(currentQuestion.id, optIdx)}
                   role="radio"
                   aria-checked={isSelected}
@@ -452,7 +543,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
             type="button"
             className="btn btn-accent btn-sm"
             onClick={() => setShowConfirmSubmit(true)}
-            disabled={isSubmitting || hasPendingAnswers}
+            disabled={clockLocked || isSubmitting || hasPendingAnswers}
           >
             <span>{hasPendingAnswers ? 'Saving' : 'Finish exam'}</span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -462,7 +553,7 @@ export default function Quiz({ sessionId, timer, violationCount = 0, restoredAns
         )}
       </footer>
 
-      {showConfirmSubmit && (
+      {showConfirmSubmit && !clockLocked && (
         <div className="modal-overlay">
           <div className="modal-box modal-box-sm">
             <h3 className="confirm-modal-title">Submit examination</h3>

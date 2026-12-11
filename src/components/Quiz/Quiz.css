@@ -110,6 +110,10 @@
   flex-direction: column;
 }
 
+.quiz-clock-status {
+  margin-bottom: 16px;
+}
+
 .question-subbar {
   display: flex;
   justify-content: space-between;
