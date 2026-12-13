@@ -113,8 +113,6 @@ function createWindow() {
     Menu.setApplicationMenu(null);
 
     electronWindow.webContents.on('before-input-event', (event, input) => {
-        electronWindow.webContents.send('keyboard-input', input);
-        
         const key = input.key ? input.key.toLowerCase() : '';
 
         // Block reload, developer tools, view-source, print, and full screen toggle keys
@@ -261,33 +259,6 @@ ipcMain.handle('capture-screen', (event, sessionId) => (
         return thumbnail.toJPEG(SNAPSHOT_POLICY.jpegQuality);
     })
 ));
-
-async function showRulesDialog() {
-    return await dialog.showMessageBox(electronWindow, {
-        type: "info",
-        title: "Athena Exam Rules",
-        message: "Exam Rules & Guidelines",
-        detail:
-            "1. Stay on the exam screen.\n" +
-            "2. Camera must remain enabled.\n" +
-            "3. Do not leave the exam.\n" +
-            "4. Do not use external assistance.\n" +
-            "5. Click Exit Exam when finished.",
-        buttons: ["I Agree", "Cancel"],
-        checkboxLabel: "I have read and agree to follow these rules",
-        checkboxChecked: false
-    });
-}
-
-ipcMain.handle("show-rules", async (event) => {
-    requireSnapshotRenderer(event);
-    return await showRulesDialog();
-});
-
-ipcMain.on("show-rules", async (event) => {
-    requireSnapshotRenderer(event);
-    await showRulesDialog();
-});
 
 ipcMain.handle("exit-exam", (event, confirm = true) => {
     requireSnapshotRenderer(event);

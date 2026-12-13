@@ -159,9 +159,6 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
       if (quizStartedRef.current) setTimer(value);
     }) || (() => {});
     const removeCameraSnapListener = window.athena?.registerListenerForCameraSnapFromMain?.(saveVideoScreenShots) || (() => {});
-    const removeKeyboardListener = window.athena?.registerListenerForKeyboardInputFromMain?.((input) => {
-      console.log('Keyboard input intercepted from main:', input);
-    }) || (() => {});
 
     const removeWindowBlurListener = window.athena?.registerListenerForWindowBlur?.(() => {
       if (quizStarted) {
@@ -172,7 +169,6 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
     return () => {
       removeTimerTickListener();
       removeCameraSnapListener();
-      removeKeyboardListener();
       removeWindowBlurListener();
     };
   }, [quizStarted, saveVideoScreenShots, recordViolation]);
