@@ -23,6 +23,7 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
   const [fullScreen, setFullScreen] = useState(false);
   const [timer, setTimer] = useState('');
   const [violationCount, setViolationCount] = useState(0);
+  const violationCountRef = useRef(0);
   const [snapshotErrors, setSnapshotErrors] = useState({});
 
   const [runSnapshotCapture] = useState(() => createSnapshotCaptureRunner());
@@ -52,11 +53,10 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
   }, [quizStarted, showPermissionsModal]);
 
   const recordViolation = useCallback((reason) => {
-    setViolationCount((c) => {
-      const next = c + 1;
-      showNotice(`${reason} (Warning #${next})`, 'warning');
-      return next;
-    });
+    const next = violationCountRef.current + 1;
+    violationCountRef.current = next;
+    setViolationCount(next);
+    showNotice(`${reason} (Warning #${next})`, 'warning');
   }, [showNotice]);
 
   // Anti-cheat: prevent right click
@@ -68,50 +68,58 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
 
   // Automatically check if application is already full screen
   useEffect(() => {
+    // The Electron IPC event and the DOM event can both report one fullscreen exit.
+    // Count only the first time we learn we are no longer full screen.
+    let wasFullScreen = null;
+    let cancelled = false;
+
+    function reportFullscreenState(isFs) {
+      if (cancelled) return;
+      setFullScreen(isFs);
+      const exited = !isFs && wasFullScreen !== false;
+      wasFullScreen = isFs;
+      if (exited && quizStartedRef.current) {
+        recordViolation('Fullscreen mode exited');
+      }
+    }
+
     async function checkFullscreenStatus() {
       if (window.athena?.isFullScreen) {
         try {
           const isFs = await window.athena.isFullScreen();
-          if (isFs) setFullScreen(true);
+          if (isFs) reportFullscreenState(true);
         } catch (err) {
           console.error('Error checking fullscreen:', err);
         }
       } else if (document.fullscreenElement || window.innerHeight >= screen.availHeight) {
-        setFullScreen(true);
+        reportFullscreenState(true);
       }
     }
     checkFullscreenStatus();
 
     const removeElectronFsListener = window.athena?.registerListenerForFullscreenChange?.((isFs) => {
-      setFullScreen(isFs);
-      if (!isFs && quizStarted) {
-        recordViolation('Fullscreen mode exited');
-      }
+      reportFullscreenState(isFs);
     });
 
     const handleDomFsChange = () => {
-      if (!document.fullscreenElement) {
-        if (window.athena?.isFullScreen) {
-          window.athena.isFullScreen().then(isFs => {
-            setFullScreen(isFs);
-            if (!isFs && quizStarted) {
-              setViolationCount(c => c + 1);
-            }
-          });
-        } else {
-          setFullScreen(false);
-        }
+      if (document.fullscreenElement) {
+        reportFullscreenState(true);
+      } else if (window.athena?.isFullScreen) {
+        window.athena.isFullScreen()
+          .then(reportFullscreenState)
+          .catch(err => console.error('Error checking fullscreen:', err));
       } else {
-        setFullScreen(true);
+        reportFullscreenState(false);
       }
     };
 
     document.addEventListener('fullscreenchange', handleDomFsChange);
     return () => {
+      cancelled = true;
       if (removeElectronFsListener) removeElectronFsListener();
       document.removeEventListener('fullscreenchange', handleDomFsChange);
     };
-  }, [quizStarted, recordViolation]);
+  }, [recordViolation]);
 
   const saveVideoScreenShots = useCallback(async () => {
     const activeSessionId = sessionIdRef.current;
@@ -279,6 +287,7 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
   const resetAll = useCallback(() => {
     sessionIdRef.current = null;
     stopMedia();
+    violationCountRef.current = 0;
     setViolationCount(0);
     setTimer('');
     setSnapshotErrors({});
