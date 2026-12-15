@@ -21,7 +21,6 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
   const [screenShared, setScreenShared] = useState(false);
   const [folderSelected, setFolderSelected] = useState(false);
   const [fullScreen, setFullScreen] = useState(false);
-  const [timer, setTimer] = useState('');
   const [violationCount, setViolationCount] = useState(0);
   const violationCountRef = useRef(0);
   const [snapshotErrors, setSnapshotErrors] = useState({});
@@ -163,9 +162,6 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
 
   // Main IPC listeners
   useEffect(() => {
-    const removeTimerTickListener = window.athena?.registerListenerForTimerTickFromMain?.((value) => {
-      if (quizStartedRef.current) setTimer(value);
-    }) || (() => {});
     const removeCameraSnapListener = window.athena?.registerListenerForCameraSnapFromMain?.(saveVideoScreenShots) || (() => {});
 
     const removeWindowBlurListener = window.athena?.registerListenerForWindowBlur?.(() => {
@@ -175,7 +171,6 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
     }) || (() => {});
 
     return () => {
-      removeTimerTickListener();
       removeCameraSnapListener();
       removeWindowBlurListener();
     };
@@ -289,7 +284,6 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
     stopMedia();
     violationCountRef.current = 0;
     setViolationCount(0);
-    setTimer('');
     setSnapshotErrors({});
   }, [stopMedia]);
 
@@ -299,7 +293,6 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
     screenShared,
     folderSelected,
     fullScreen,
-    timer,
     violationCount,
     snapshotErrors,
     clearSnapshotErrors: () => setSnapshotErrors({}),

@@ -48,7 +48,6 @@ function App() {
     screenShared,
     folderSelected,
     fullScreen,
-    timer,
     violationCount,
     snapshotErrors,
     clearSnapshotErrors,
@@ -366,7 +365,6 @@ function App() {
           sessionId={sessionId}
           studentName={studentName}
           studentId={studentId}
-          timer={timer}
           initialRemainingMs={initialRemainingMs}
           violationCount={violationCount}
           restoredAnswers={restoredAnswers}

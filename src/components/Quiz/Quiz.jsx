@@ -15,7 +15,24 @@ function formatTime(totalSeconds) {
   return `${String(mins).padStart(2, '0')}:${String(remainingSecs).padStart(2, '0')}`;
 }
 
-export default function Quiz({ sessionId, timer, initialRemainingMs, violationCount = 0, restoredAnswers, onNotify, onFinish }) {
+// Untimed exams get their elapsed count from the Electron main process. Keeping
+// that per-second tick in this component stops the question UI re-rendering.
+function ExamTimerBadge({ isTimed, remainingSeconds }) {
+  const [elapsed, setElapsed] = useState('');
+  useEffect(() => {
+    if (isTimed) return undefined;
+    return window.athena?.registerListenerForTimerTickFromMain?.(setElapsed);
+  }, [isTimed]);
+
+  return (
+    <div className="quiz-timer-badge" title={isTimed ? 'Exam time remaining' : 'Proctoring active'}>
+      <span className="live-dot" aria-hidden="true" />
+      <span>{formatTime(isTimed ? remainingSeconds : elapsed)}</span>
+    </div>
+  );
+}
+
+export default function Quiz({ sessionId, initialRemainingMs, violationCount = 0, restoredAnswers, onNotify, onFinish }) {
   const isTimed = Number.isFinite(initialRemainingMs);
   const [questions, setQuestions] = useState([]);
   const [questionLoadState, setQuestionLoadState] = useState({ status: 'loading', message: '' });
@@ -361,10 +378,7 @@ export default function Quiz({ sessionId, timer, initialRemainingMs, violationCo
             </div>
           )}
 
-          <div className="quiz-timer-badge" title={isTimed ? 'Exam time remaining' : 'Proctoring active'}>
-            <span className="live-dot" aria-hidden="true" />
-            <span>{formatTime(isTimed ? remainingSeconds : timer)}</span>
-          </div>
+          <ExamTimerBadge isTimed={isTimed} remainingSeconds={remainingSeconds} />
 
           <button
             type="button"
