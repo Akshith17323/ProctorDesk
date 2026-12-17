@@ -14,9 +14,13 @@ user-screen-snap
 docs/upcoming-features.md
 docs/issues.md
 docs/issues-archive.md
+docs/decisions.md
+docs/decisions-archive.md
 *-firebase-adminsdk-*.json
 *.pem
 *.key
 AGENTS.md
+AGENTS.proposed.md
+CLAUDE.md
 
 SCALABLE_PROCTORING_ARCHITECTURE.md
