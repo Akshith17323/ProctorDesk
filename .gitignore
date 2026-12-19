@@ -16,11 +16,12 @@ docs/issues.md
 docs/issues-archive.md
 docs/decisions.md
 docs/decisions-archive.md
+Chats/
+EVALUATION_AND_FIXES.md
+backend/data/sessions.json
 *-firebase-adminsdk-*.json
 *.pem
 *.key
 AGENTS.md
 AGENTS.proposed.md
 CLAUDE.md
-
-SCALABLE_PROCTORING_ARCHITECTURE.md
