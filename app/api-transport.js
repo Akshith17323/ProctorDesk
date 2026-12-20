@@ -59,7 +59,7 @@ export class ApiTransportManager {
             throw new Error('API request rejected: invalid method');
         }
 
-        if (typeof apiPath !== 'string' || !/^\/exam(?:\/|$)/.test(apiPath)) {
+        if (typeof apiPath !== 'string' || !/^\/(?:exam(?:\/|$)|auth\/login$)/.test(apiPath)) {
             throw new Error('API request rejected: invalid path');
         }
 

@@ -6,11 +6,22 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { createRequire } from 'node:module';
 
+const require = createRequire(import.meta.url);
 const sessionsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-clock-'));
 const token = 'a'.repeat(32);
+const password = 'test-password';
 process.env.API_TOKEN = token;
 process.env.SESSIONS_PATH = path.join(sessionsDir, 'sessions.json');
-const { app, readSessions, saveSessions } = createRequire(import.meta.url)('../backend/server.js');
+process.env.USERS_PATH = path.join(sessionsDir, 'users.json');
+const { hashPassword } = require('../backend/passwords.js');
+const passwordHash = hashPassword(password);
+const users = Array.from({ length: 10 }, (_, index) => ({
+    userId: `test-candidate-${index + 1}`,
+    name: `Test Candidate ${index + 1}`,
+    passwordHash,
+}));
+fs.writeFileSync(process.env.USERS_PATH, JSON.stringify(users));
+const { app, readSessions, saveSessions } = require('../backend/server.js');
 
 let server;
 
@@ -40,7 +51,19 @@ async function request(route, body, status = 200) {
     return data;
 }
 
-const startExam = () => request('start', { userId: 'test-candidate', name: 'Test Candidate' }, 201);
+let nextCandidate = 0;
+
+async function startExam() {
+    const userId = `test-candidate-${++nextCandidate}`;
+    const loginRes = await fetch(`http://127.0.0.1:${server.address().port}/auth/login`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, password }),
+    });
+    const loginData = await loginRes.json();
+    assert.equal(loginRes.status, 200, JSON.stringify(loginData));
+    return request('start', { candidateToken: loginData.token }, 201);
+}
 
 test('a gap pauses the timer and reconnecting restores the saved time and answer', async (t) => {
     let now = Date.now();

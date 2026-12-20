@@ -1,8 +1,6 @@
 export default function PermissionsModal({
   studentName,
-  onStudentNameChange,
   studentId,
-  onStudentIdChange,
   cameraEnabled,
   onGetCameraAccess,
   videoRef,
@@ -36,21 +34,21 @@ export default function PermissionsModal({
               {studentName.trim() && studentId.trim() ? 'Ready' : 'Required'}
             </span>
           </div>
-          <p className="permission-step-desc">Enter your official identification information.</p>
+          <p className="permission-step-desc">Signed in with your candidate account.</p>
           <div className="input-row">
             <input
               type="text"
               placeholder="Full name"
               className="text-input"
               value={studentName}
-              onChange={e => onStudentNameChange(e.target.value)}
+              readOnly
             />
             <input
               type="text"
               placeholder="Student ID"
               className="text-input"
               value={studentId}
-              onChange={e => onStudentIdChange(e.target.value)}
+              readOnly
             />
           </div>
         </div>
