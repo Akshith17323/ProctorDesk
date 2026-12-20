@@ -3,7 +3,6 @@ export default function ResultsView({
   studentId,
   examResults,
   violationCount,
-  onStartNew,
   onExit,
 }) {
   return (
@@ -39,9 +38,6 @@ export default function ResultsView({
         )}
 
         <div className="results-actions">
-          <button type="button" className="btn btn-primary" onClick={onStartNew}>
-            Start new exam
-          </button>
           <button type="button" className="btn btn-outline" onClick={onExit}>
             Exit app
           </button>

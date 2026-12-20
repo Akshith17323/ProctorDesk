@@ -39,12 +39,17 @@ development backend on `127.0.0.1:3000` with a random per-launch API token.
 ## Production deployment
 
 Deploy `backend/` on infrastructure controlled by the exam administrator. Keep
-the production answer key on that server and point `ANSWER_KEY_PATH` at it. Put
-the service behind HTTPS and configure a token of at least 32 characters:
+the production answer key and candidate accounts on that server, and point
+`ANSWER_KEY_PATH` and `USERS_PATH` at them. Generate the users file from a class
+roster with `node backend/seed-users.js roster.json /run/secrets/athena-users.json`
+(see the [backend guide](backend/README.md#setup)). Put the service behind HTTPS
+and configure a token of at least 32 characters:
 
 ```bash
 API_TOKEN="replace-with-a-long-random-token" \
+AUTH_SECRET="replace-with-a-separate-long-random-secret" \
 ANSWER_KEY_PATH="/run/secrets/athena-answer-key.json" \
+USERS_PATH="/run/secrets/athena-users.json" \
 npm --prefix backend start
 ```
 
@@ -58,13 +63,28 @@ ATHENA_API_TOKEN="replace-with-a-long-random-token" \
 ```
 
 Packaged builds intentionally fail closed when these settings are absent, when
-the endpoint is local, or when it does not use HTTPS. The credential controls
-API access; it is not a substitute for candidate authentication and should be
-provisioned by the administrator rather than committed to the desktop source.
+the endpoint is local, or when it does not use HTTPS. The API credential controls
+API access; each candidate signs in separately with their student ID and password
+to receive a short-lived candidate token before starting an exam.
+
+## Candidate sign in and retakes
+
+Candidates sign in with a student ID and password verified by the exam server
+against salted `scrypt` hashes in the users file (`USERS_PATH`; the committed
+development file has demo accounts documented in the
+[backend guide](backend/README.md#setup)). Login returns a signed 60-minute
+candidate token, and `POST /exam/start` refuses requests without a valid token.
+The server derives the student's ID and name from the token and roster rather
+than trusting typed values.
+
+A student who already has a session — in progress or submitted — is refused a
+new one with `409`, so scored retakes are not possible. The results screen no
+longer offers a "Start new exam" action.
 
 The Electron Builder file list is an allowlist containing only the Electron
 entry point, preload and snapshot modules, the compiled UI, and package metadata.
-`backend/`, grading files, and session records are not copied into desktop artifacts.
+`backend/`, grading files, candidate accounts, and session records are not copied
+into desktop artifacts.
 
 ## Exam countdown and recovery
 

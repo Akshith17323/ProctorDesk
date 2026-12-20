@@ -10,10 +10,13 @@ It uses JSON files instead of a database so students can understand the complete
 exam-backend/
 ├── data/
 │   ├── questions.json
+│   ├── users.json
 │   └── sessions.json
 ├── grading/
 │   └── answer-key.json
+├── passwords.js
 ├── package.json
+├── seed-users.js
 ├── server.js
 └── README.md
 ```
@@ -27,7 +30,23 @@ API_TOKEN="replace-with-at-least-32-random-characters" npm start
 
 In local development, the Electron application generates a cryptographically random API token for every launch and supplies it to the backend automatically. A remotely deployed backend and its desktop clients must be provisioned with matching `API_TOKEN` and `ATHENA_API_TOKEN` values.
 
+Candidate accounts are loaded from `USERS_PATH`, which defaults to the committed development file `data/users.json`. It contains two demo accounts for local testing, both with password `athena-demo`:
+
+```text
+NST-2024-AI   Akshith Kumar
+NST-2024-02   Demo Candidate
+```
+
+For production, create your own hashed users file from a roster and point `USERS_PATH` at it. The roster is JSON with `userId`, `name` and a plaintext `password` of at least 8 characters. The script stores only salted `scrypt` hashes:
+
+```bash
+node seed-users.js roster.json /run/secrets/athena-users.json
+# or: npm run seed-users -- roster.json /run/secrets/athena-users.json
+```
+
 `ANSWER_KEY_PATH` can point to a grading key stored outside the checkout, such as a mounted production secret. If it is omitted, the development key at `grading/answer-key.json` is used.
+
+Candidate tokens are signed with `AUTH_SECRET` when configured, otherwise with `API_TOKEN`. Set `AUTH_SECRET` to a separate secret of at least 32 characters in production.
 
 Every API request requires the token:
 
@@ -46,11 +65,15 @@ http://localhost:3000
 ## API Flow
 
 ```text
-Student starts exam
+Candidate signs in
+        ↓
+POST /auth/login
+        ↓
+Candidate token is issued (valid for 60 minutes)
         ↓
 POST /exam/start
         ↓
-Session is created
+Session is created (one per student)
         ↓
 GET /exam/mcq/1
         ↓
@@ -69,6 +92,34 @@ POST /exam/submit
 Session is marked submitted
 ```
 
+## Candidate Sign In
+
+```http
+POST /auth/login
+Content-Type: application/json
+```
+
+```json
+{
+  "userId": "student-101",
+  "password": "your-password"
+}
+```
+
+Example response:
+
+```json
+{
+  "message": "Signed in",
+  "token": "eyJzdWIiOiJzdHVkZW50LTEwMSIsIm5hbWUiOiJBZGl0eWEiLCJleHAiOjE3OTcwMDAwMDAwMDB9.signature",
+  "userId": "student-101",
+  "name": "Aditya",
+  "expiresAt": "2026-12-20T09:00:00.000Z"
+}
+```
+
+Passwords are checked against salted `scrypt` hashes in the users file. Unknown student IDs and wrong passwords return the same `401` message. The signed token proves the candidate's identity to `/exam/start`; it contains the roster's `userId` and `name`, which the server trusts instead of any identity fields sent by the client.
+
 ## 1. Start Exam
 
 ### Request
@@ -80,10 +131,11 @@ Content-Type: application/json
 
 ```json
 {
-  "userId": "student-101",
-  "name": "Aditya"
+  "candidateToken": "eyJzdWIiOiJzdHVkZW50LTEwMSIsIm5hbWUiOiJBZGl0eWEiLCJleHAiOjE3OTcwMDAwMDAwMDB9.signature"
 }
 ```
+
+A missing, tampered or expired token returns `401`. If that student already has a session (in progress or submitted), the server returns `409` and does not create another attempt. Each student can have only one session, so scored retakes are refused.
 
 ### Response
 

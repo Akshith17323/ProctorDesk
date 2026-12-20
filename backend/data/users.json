@@ -1,0 +1,12 @@
+[
+  {
+    "userId": "NST-2024-AI",
+    "name": "Akshith Kumar",
+    "passwordHash": "scrypt$c72d4059e09aedc98c061eb5d1076ff7$79f5c1100bcb64f8165057ba46e33cb4ca079e149a0c477bea3f0741918348941eae80b34eed54aa4ae28c6872d3d338557c99ecfa4a14e1c6afab0f5b5308a8"
+  },
+  {
+    "userId": "NST-2024-02",
+    "name": "Demo Candidate",
+    "passwordHash": "scrypt$5964481fd370ce7f27074b66423808f9$2fb021aa4e2801691d1165aa1c742dc3963a0dbb8a38a263547300c0c011f67dd07f7d0d4fece81ad13248d630b9049a9aee612ef30036e7cd4f9dcf947842dd"
+  }
+]

@@ -9,7 +9,10 @@ import './App.css';
 function App() {
   const [studentName, setStudentName] = useState(() => localStorage.getItem('athena_studentName') || '');
   const [studentId, setStudentId] = useState(() => localStorage.getItem('athena_studentId') || '');
-  const [isLoggedIn, setIsLoggedIn] = useState(() => !!localStorage.getItem('athena_studentName'));
+  const [candidateToken, setCandidateToken] = useState(() => localStorage.getItem('athena_candidateToken') || '');
+  const [password, setPassword] = useState('');
+  const [isLoggedIn, setIsLoggedIn] = useState(() => !!localStorage.getItem('athena_candidateToken'));
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   const [sessionId, setSessionId] = useState(null);
   const [initialRemainingMs, setInitialRemainingMs] = useState();
@@ -19,6 +22,7 @@ function App() {
   const candidateGenerationRef = useRef(0);
   const sessionStartedAtRef = useRef(null);
   const isStartingExamRef = useRef(false);
+  const isSigningInRef = useRef(false);
   const noticeTimerRef = useRef(null);
   const [notice, setNotice] = useState(null);
 
@@ -124,9 +128,51 @@ function App() {
     && studentName.trim()
     && studentId.trim();
 
+  async function signInCandidate() {
+    if (!studentId.trim() || !password) {
+      showNotice('Enter your student ID and password.', 'warning');
+      return;
+    }
+
+    if (isSigningInRef.current) return;
+    isSigningInRef.current = true;
+    setIsSigningIn(true);
+
+    try {
+      const response = await apiFetch('/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: studentId.trim(),
+          password,
+        }),
+      });
+      const data = await response.json();
+
+      if (response.ok) {
+        localStorage.setItem('athena_studentName', data.name);
+        localStorage.setItem('athena_studentId', data.userId);
+        localStorage.setItem('athena_candidateToken', data.token);
+        setStudentName(data.name);
+        setStudentId(data.userId);
+        setCandidateToken(data.token);
+        setPassword('');
+        setIsLoggedIn(true);
+      } else {
+        showNotice(`Sign in failed: ${data.message}`);
+      }
+    } catch (error) {
+      console.error('Sign in failed:', error);
+      showNotice('Exam service unavailable. Check your connection or contact your proctor.');
+    } finally {
+      isSigningInRef.current = false;
+      setIsSigningIn(false);
+    }
+  }
+
   async function startExamOnBackend() {
-    if (!studentName.trim() || !studentId.trim()) {
-      showNotice('Enter both your full name and student ID.', 'warning');
+    if (!candidateToken) {
+      showNotice('Sign in before starting the exam.', 'warning');
       return;
     }
 
@@ -138,15 +184,11 @@ function App() {
     try {
       if (!await hasValidDisplaySetup() || candidateGenerationRef.current !== candidateGeneration) return;
 
-      localStorage.setItem('athena_studentName', studentName.trim());
-      localStorage.setItem('athena_studentId', studentId.trim());
-
       const response = await apiFetch('/exam/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: studentId.trim(),
-          name: studentName.trim()
+          candidateToken
         })
       });
       const data = await response.json();
@@ -162,6 +204,12 @@ function App() {
         setShowPermissionsModal(false);
         localStorage.setItem('athena_sessionId', data.sessionId);
         await window.athena?.startTimerOnMain?.(startedAt);
+      } else if (response.status === 401) {
+        localStorage.removeItem('athena_candidateToken');
+        setCandidateToken('');
+        setShowPermissionsModal(false);
+        setIsLoggedIn(false);
+        showNotice(`Sign in required: ${data.message}`);
       } else {
         showNotice(`Failed to start exam: ${data.message}`);
       }
@@ -211,13 +259,18 @@ function App() {
     candidateGenerationRef.current += 1;
     sessionStartedAtRef.current = null;
     isStartingExamRef.current = false;
+    isSigningInRef.current = false;
     resetAll();
     localStorage.removeItem('athena_studentName');
     localStorage.removeItem('athena_studentId');
+    localStorage.removeItem('athena_candidateToken');
     localStorage.removeItem('athena_sessionId');
     setStudentName('');
     setStudentId('');
+    setCandidateToken('');
+    setPassword('');
     setIsLoggedIn(false);
+    setIsSigningIn(false);
     setSessionId(null);
     setRestoreStatus('idle');
     setRestoredAnswers({});
@@ -329,13 +382,6 @@ function App() {
           studentId={studentId}
           examResults={examResults}
           violationCount={violationCount}
-          onStartNew={() => {
-            setExamResults(null);
-            setSessionId(null);
-            sessionStartedAtRef.current = null;
-            setRestoredAnswers({});
-            localStorage.removeItem('athena_sessionId');
-          }}
           onExit={() => window.athena?.exitExam?.(false)}
         />
       </div>
@@ -401,19 +447,7 @@ function App() {
         ) : !isLoggedIn ? (
           <div className="login-container">
             <h2 className="login-title">Candidate sign in</h2>
-            <p className="login-subtitle">Enter your name and student ID to access the examination portal.</p>
-
-            <div className="login-field">
-              <label className="login-label" htmlFor="login-name">Full name</label>
-              <input
-                id="login-name"
-                type="text"
-                className="login-input"
-                placeholder="Akshith Kumar"
-                value={studentName}
-                onChange={(e) => setStudentName(e.target.value)}
-              />
-            </div>
+            <p className="login-subtitle">Enter your student ID and password to access the examination portal.</p>
 
             <div className="login-field">
               <label className="login-label" htmlFor="login-id">Student ID</label>
@@ -427,19 +461,26 @@ function App() {
               />
             </div>
 
+            <div className="login-field">
+              <label className="login-label" htmlFor="login-password">Password</label>
+              <input
+                id="login-password"
+                type="password"
+                className="login-input"
+                placeholder="Enter your password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+
             <button
               type="button"
               className="btn btn-primary btn-lg login-btn"
-              disabled={!studentName.trim() || !studentId.trim()}
-              onClick={() => {
-                if (studentName.trim() && studentId.trim()) {
-                  localStorage.setItem('athena_studentName', studentName.trim());
-                  localStorage.setItem('athena_studentId', studentId.trim());
-                  setIsLoggedIn(true);
-                }
-              }}
+              disabled={!studentId.trim() || !password || isSigningIn}
+              onClick={signInCandidate}
             >
-              Sign in and continue
+              {isSigningIn ? 'Signing in…' : 'Sign in and continue'}
             </button>
           </div>
         ) : (
@@ -543,9 +584,7 @@ function App() {
       {showPermissionsModal && (
         <PermissionsModal
           studentName={studentName}
-          onStudentNameChange={setStudentName}
           studentId={studentId}
-          onStudentIdChange={setStudentId}
           cameraEnabled={cameraEnabled}
           onGetCameraAccess={getCameraAccess}
           videoRef={videoRef}

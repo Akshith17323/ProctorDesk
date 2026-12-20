@@ -1,7 +1,8 @@
 const express = require("express");
-const { randomUUID, timingSafeEqual } = require("crypto");
+const { createHmac, randomUUID, timingSafeEqual } = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { verifyPassword } = require("./passwords");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -9,12 +10,16 @@ const HOST = process.env.HOST || "127.0.0.1";
 const API_TOKEN = process.env.API_TOKEN;
 const EXAM_DURATION_MS = 30 * 60 * 1000;
 const CHECK_IN_GRACE_MS = 10_000;
+const CANDIDATE_TOKEN_TTL_MS = 60 * 60 * 1000;
+// Valid scrypt hash used to keep unknown-user logins on the same code path.
+const DUMMY_PASSWORD_HASH = `scrypt$${"0".repeat(32)}$${"0".repeat(128)}`;
 
 if (typeof API_TOKEN !== "string" || API_TOKEN.length < 32) {
   throw new Error("API_TOKEN must be configured with at least 32 characters");
 }
 
 const expectedToken = Buffer.from(API_TOKEN);
+const candidateTokenSecret = process.env.AUTH_SECRET || API_TOKEN;
 
 function authenticateRequest(req, res, next) {
   const authorization = req.get("authorization") || "";
@@ -37,6 +42,49 @@ app.use(express.json({ limit: "32kb" }));
 const questionsPath = path.join(__dirname, "data", "questions.json");
 const answerKeyPath = process.env.ANSWER_KEY_PATH || path.join(__dirname, "grading", "answer-key.json");
 const sessionsPath = process.env.SESSIONS_PATH || path.join(__dirname, "data", "sessions.json");
+const usersPath = process.env.USERS_PATH || path.join(__dirname, "data", "users.json");
+
+function readUsers() {
+  if (!fs.existsSync(usersPath)) return [];
+  const raw = fs.readFileSync(usersPath, "utf-8").trim();
+  return raw ? JSON.parse(raw) : [];
+}
+
+function signCandidateToken(user, now) {
+  const payload = Buffer.from(JSON.stringify({
+    sub: user.userId,
+    name: user.name,
+    exp: now + CANDIDATE_TOKEN_TTL_MS,
+  })).toString("base64url");
+  const signature = createHmac("sha256", candidateTokenSecret)
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${signature}`;
+}
+
+function verifyCandidateToken(token, now = Date.now()) {
+  if (typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+
+  const [payloadPart, signaturePart] = parts;
+  const expected = createHmac("sha256", candidateTokenSecret).update(payloadPart).digest();
+  const supplied = Buffer.from(signaturePart, "base64url");
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return null;
+
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf-8"));
+  } catch {
+    return null;
+  }
+
+  if (typeof payload?.sub !== "string" || typeof payload?.exp !== "number" || payload.exp <= now) {
+    return null;
+  }
+
+  return payload;
+}
 
 function readQuestions() {
   const questions = JSON.parse(fs.readFileSync(questionsPath, "utf-8"));
@@ -166,23 +214,58 @@ app.get("/", (req, res) => {
   res.json({ message: "Exam backend is running" });
 });
 
-// Start a new exam session
-app.post("/exam/start", (req, res) => {
-  const { userId, name } = req.body || {};
+// Verify candidate credentials and issue a short-lived candidate token
+app.post("/auth/login", (req, res) => {
+  const { userId, password } = req.body || {};
 
   if (typeof userId !== "string" || !userId.trim()
-    || typeof name !== "string" || !name.trim()) {
-    return res.status(400).json({
-      message: "userId and name are required",
-    });
+    || typeof password !== "string" || !password || password.length > 256) {
+    return res.status(400).json({ message: "userId and password are required" });
+  }
+
+  const user = readUsers().find((item) => item.userId === userId.trim());
+  const passwordMatches = verifyPassword(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+
+  if (!user || !passwordMatches) {
+    return res.status(401).json({ message: "Invalid student ID or password" });
+  }
+
+  const now = Date.now();
+  res.json({
+    message: "Signed in",
+    token: signCandidateToken(user, now),
+    userId: user.userId,
+    name: user.name,
+    expiresAt: new Date(now + CANDIDATE_TOKEN_TTL_MS).toISOString(),
+  });
+});
+
+// Start a new exam session
+app.post("/exam/start", (req, res) => {
+  const { candidateToken } = req.body || {};
+  const payload = verifyCandidateToken(candidateToken);
+
+  if (!payload) {
+    return res.status(401).json({ message: "Candidate sign-in is required" });
+  }
+
+  const user = readUsers().find((item) => item.userId === payload.sub);
+  if (!user) {
+    return res.status(401).json({ message: "Candidate sign-in is required" });
   }
 
   const sessions = readSessions();
 
+  if (sessions.some((item) => item.userId === user.userId)) {
+    return res.status(409).json({
+      message: "An exam session already exists for this student. Contact your proctor for help.",
+    });
+  }
+
   const session = {
     sessionId: makeSessionId(sessions),
-    userId,
-    name,
+    userId: user.userId,
+    name: user.name,
     startedAt: new Date().toISOString(),
     submittedAt: null,
     status: "in-progress",
