@@ -69,7 +69,7 @@ to receive a short-lived candidate token before starting an exam.
 
 ## Releases
 
-Releases are built manually from GitHub Actions: open **Actions → Release macOS app → Run workflow** and enter a version such as `V1.0.0`. The workflow runs the tests, builds an Apple Silicon DMG named `Athena-V1.0.0-<short-sha>.dmg`, uploads it to the workflow run, and creates a GitHub Release tagged with that version. It fails if the tag already exists. Builds are unsigned; on first launch, right-click `Athena.app` and choose Open.
+Releases are built manually from GitHub Actions: open **Actions → Release macOS app → Run workflow** and enter a version such as `V1.0.0`. The workflow runs the tests, builds an Apple Silicon DMG named `Athena-V1.0.0-<short-sha>.dmg`, uploads it to the workflow run, and creates a GitHub Release tagged with that version, then publishes the download site to GitHub Pages. It fails if the tag already exists. Builds are unsigned; on first launch, right-click `Athena.app` and choose Open.
 
 ## Candidate sign in and retakes
 

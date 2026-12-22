@@ -1,4 +1,4 @@
-const RELEASES_URL = 'https://github.com/Akshith17323/ProctorDesk/releases'
+const LATEST_RELEASE_URL = 'https://github.com/Akshith17323/ProctorDesk/releases/latest'
 
 const SCREENS = [
   {
@@ -20,7 +20,7 @@ const SCREENS = [
 
 function DownloadButton({ platform, detail }) {
   return (
-    <a className="download-btn" href={RELEASES_URL}>
+    <a className="download-btn" href={LATEST_RELEASE_URL}>
       <span className="download-platform">{platform}</span>
       <span className="download-detail">{detail}</span>
     </a>
@@ -52,13 +52,11 @@ export default function Site() {
           </p>
 
           <div className="download-row">
-            <DownloadButton platform="macOS" detail="DMG installer" />
-            <DownloadButton platform="Windows" detail="NSIS installer" />
+            <DownloadButton platform="macOS" detail="DMG installer · Apple Silicon" />
           </div>
 
           <p className="release-note">
-            Builds are published on <a href={RELEASES_URL}>GitHub Releases</a>. Nothing has been
-            uploaded there yet, so the buttons open that page.
+            The button opens the latest release on <a href={LATEST_RELEASE_URL}>GitHub Releases</a>.
           </p>
         </section>
 
@@ -122,14 +120,13 @@ export default function Site() {
         <section id="download" className="section">
           <h2>Download</h2>
           <div className="download-row">
-            <DownloadButton platform="Download for macOS" detail="DMG installer" />
-            <DownloadButton platform="Download for Windows" detail="NSIS installer" />
+            <DownloadButton platform="Download for macOS" detail="DMG installer · Apple Silicon" />
           </div>
 
           <ul className="download-facts">
             <li>
-              Requires a macOS or Windows desktop with a webcam, a microphone and a screen. Camera and
-              screen recording permissions must be granted on first launch.
+              Requires an Apple Silicon Mac (M1 or newer) with a webcam, a microphone and a screen.
+              Camera and screen recording permissions must be granted on first launch.
             </li>
             <li>
               The installed application is named <strong>Athena</strong>; that is the same client shown
@@ -140,8 +137,8 @@ export default function Site() {
               address and access token; without them the application refuses to start an exam.
             </li>
             <li>
-              Builds are not code-signed yet. macOS may block the app when it is first opened — allow it
-              under System Settings → Privacy &amp; Security.
+              Builds are not code-signed yet. macOS may block the app when it is first opened —
+              right-click the app and choose Open, or allow it under System Settings → Privacy &amp; Security.
             </li>
             <li>
               Questions and grading stay on the administrator&apos;s server, so updates to an exam do not
