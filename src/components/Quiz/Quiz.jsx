@@ -223,70 +223,55 @@ export default function Quiz({ sessionId, initialRemainingMs, violationCount = 0
     }
   }
 
-  async function handleAnswerSelect(questionId, selectedAnswerIndex) {
+  async function saveAnswerChange(questionId, { path, body, nextAnswer, errorMessage, networkErrorMessage }) {
     if (clockLocked || isSubmittingRef.current || pendingQuestionIdsRef.current.has(questionId)) return;
 
     const previousAnswer = answers[questionId];
     markQuestionPending(questionId, true);
-    setAnswers(prev => ({ ...prev, [questionId]: selectedAnswerIndex }));
+    restoreAnswer(questionId, nextAnswer);
 
     try {
-      const res = await apiFetch('/exam/answer', {
+      const res = await apiFetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         timeoutMs: isTimed ? CHECK_IN_TIMEOUT_MS : undefined,
-        body: JSON.stringify({
-          sessionId,
-          questionId,
-          selectedAnswer: selectedAnswerIndex
-        })
+        body: JSON.stringify(body)
       });
       const data = await responseData(res);
       if (!res.ok) {
         if (isTimed) pauseClock();
-        notify(data.message || 'Could not save the answer');
+        notify(data.message || errorMessage);
         restoreAnswer(questionId, previousAnswer);
       }
     } catch (err) {
       if (isTimed) pauseClock();
-      console.error('Network error submitting answer:', err);
-      notify('Could not save the answer. Check the backend connection and try again.');
+      console.error(networkErrorMessage, err);
+      notify(`${networkErrorMessage} Check the backend connection and try again.`);
       restoreAnswer(questionId, previousAnswer);
     } finally {
       markQuestionPending(questionId, false);
     }
   }
 
-  async function handleClearSelection(questionId) {
-    if (clockLocked || isSubmittingRef.current || pendingQuestionIdsRef.current.has(questionId)) return;
+  function handleAnswerSelect(questionId, selectedAnswerIndex) {
+    return saveAnswerChange(questionId, {
+      path: '/exam/answer',
+      body: { sessionId, questionId, selectedAnswer: selectedAnswerIndex },
+      nextAnswer: selectedAnswerIndex,
+      errorMessage: 'Could not save the answer',
+      networkErrorMessage: 'Could not save the answer.',
+    });
+  }
 
-    const previousAnswer = answers[questionId];
-    if (previousAnswer === undefined) return;
-
-    markQuestionPending(questionId, true);
-    restoreAnswer(questionId, undefined);
-
-    try {
-      const res = await apiFetch('/exam/answer/clear', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        timeoutMs: isTimed ? CHECK_IN_TIMEOUT_MS : undefined,
-        body: JSON.stringify({ sessionId, questionId })
-      });
-      const data = await responseData(res);
-      if (!res.ok) {
-        if (isTimed) pauseClock();
-        notify(data.message || 'Could not clear the answer');
-        restoreAnswer(questionId, previousAnswer);
-      }
-    } catch (err) {
-      if (isTimed) pauseClock();
-      console.error('Network error clearing answer:', err);
-      notify('Could not clear the answer. Check the backend connection and try again.');
-      restoreAnswer(questionId, previousAnswer);
-    } finally {
-      markQuestionPending(questionId, false);
-    }
+  function handleClearSelection(questionId) {
+    if (answers[questionId] === undefined) return;
+    return saveAnswerChange(questionId, {
+      path: '/exam/answer/clear',
+      body: { sessionId, questionId },
+      nextAnswer: undefined,
+      errorMessage: 'Could not clear the answer',
+      networkErrorMessage: 'Could not clear the answer.',
+    });
   }
 
   function toggleMarkForReview(questionId) {
@@ -422,20 +407,6 @@ export default function Quiz({ sessionId, initialRemainingMs, violationCount = 0
               onClick={() => handleClearSelection(currentQuestion.id)}
             >
               {currentQuestionPending ? 'Saving' : 'Clear choice'}
-            </button>
-
-            <button
-              type="button"
-              className="btn-feedback"
-              title="Report issue"
-              aria-label="Report issue"
-              onClick={() => notify('Feedback logged for this question.', 'warning')}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="12" />
-                <line x1="12" y1="16" x2="12.01" y2="16" />
-              </svg>
             </button>
           </div>
         </div>

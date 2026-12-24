@@ -253,7 +253,8 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
       setFullScreen(true);
     } catch (error) {
       console.error(error);
-      setFullScreen(true);
+      setFullScreen(false);
+      showNotice('Unable to enter full-screen mode. Try again before starting.', 'warning');
     }
   }
 

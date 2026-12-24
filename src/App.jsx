@@ -409,8 +409,6 @@ function App() {
         <Quiz
           key={sessionId}
           sessionId={sessionId}
-          studentName={studentName}
-          studentId={studentId}
           initialRemainingMs={initialRemainingMs}
           violationCount={violationCount}
           restoredAnswers={restoredAnswers}

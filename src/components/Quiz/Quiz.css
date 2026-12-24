@@ -136,8 +136,7 @@
 }
 
 .btn-review,
-.btn-clear,
-.btn-feedback {
+.btn-clear {
   height: 32px;
   background-color: var(--surface);
   color: var(--text-secondary);
@@ -154,15 +153,8 @@
   transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
 }
 
-.btn-feedback {
-  width: 32px;
-  padding: 0;
-  color: var(--text-muted);
-}
-
 .btn-review:hover,
-.btn-clear:hover:not(:disabled),
-.btn-feedback:hover {
+.btn-clear:hover:not(:disabled) {
   background-color: var(--raised);
   color: var(--text);
 }
