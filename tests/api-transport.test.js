@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ApiTransportManager, DEFAULT_API_TIMEOUT_MS } from '../app/api-transport.js';
+import { ApiTransportManager } from '../app/api-transport.js';
 import { apiFetch } from '../src/api.js';
 
 function deferred() {

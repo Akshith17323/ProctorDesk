@@ -131,9 +131,9 @@ export class ApiTransportManager {
         } catch (err) {
             if (combinedSignal.aborted) {
                 if (timeoutSignal.aborted) {
-                    throw new Error(`API request timed out after ${timeoutMs}ms`);
+                    throw new Error(`API request timed out after ${timeoutMs}ms`, { cause: err });
                 }
-                throw new Error('API request aborted');
+                throw new Error('API request aborted', { cause: err });
             }
             throw err;
         } finally {
