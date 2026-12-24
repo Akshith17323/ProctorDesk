@@ -9,6 +9,7 @@ const screen = new URLSearchParams(window.location.search).get('screen') || 'log
 if (screen === 'exam') {
   localStorage.setItem('athena_studentName', 'Akshith Kumar')
   localStorage.setItem('athena_studentId', 'NST-2024-AI')
+  localStorage.setItem('athena_candidateToken', 'demo-token')
 }
 
 installStubBridge(screen)
@@ -18,7 +19,7 @@ createRoot(document.getElementById('root')).render(
     ? (
       <Quiz
         sessionId="demo-session"
-        timer={754}
+        initialRemainingMs={754000}
         violationCount={0}
         restoredAnswers={{ 1: 1 }}
         onNotify={() => {}}

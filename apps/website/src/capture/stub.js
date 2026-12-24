@@ -32,11 +32,21 @@ export function installStubBridge(screen) {
   if (screen !== 'quiz') return
   window.athena = {
     async apiRequest({ path }) {
-      return {
-        ok: true,
-        status: 200,
-        data: path === '/exam/mcq' ? QUESTIONS : null,
+      if (path === '/exam/mcq') {
+        return { ok: true, status: 200, data: QUESTIONS }
       }
+      if (path === '/exam/heartbeat') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            status: 'in-progress',
+            remainingMs: 754000,
+            answers: [{ questionId: 1, selectedAnswer: 1 }],
+          },
+        }
+      }
+      return { ok: true, status: 200, data: null }
     },
   }
 }

@@ -4,17 +4,17 @@ const SCREENS = [
   {
     file: 'screens/sign-in.png',
     title: 'Candidate sign in',
-    caption: 'Start with your full name and student ID. No secret handshake required.',
+    caption: 'Sign in with your student ID and password',
   },
   {
     file: 'screens/exam-briefing.png',
     title: 'Exam briefing',
-    caption: 'Syllabus, start time, question count, duration, and total marks. The only surprise should be the questions.',
+    caption: 'Syllabus, start time, question count, duration, and total marks',
   },
   {
     file: 'screens/question.png',
     title: 'Question screen',
-    caption: 'One question at a time with a live countdown, flagging, clearing a choice, and a warning counter.',
+    caption: 'One question at a time with a live countdown, flagging, clearing a choice, and a warning counter',
   },
 ]
 
@@ -45,7 +45,7 @@ export default function Site() {
       <main id="top">
         <section className="hero">
           <p className="eyebrow">Desktop exam client</p>
-          <h1>Exam day. Your browser gets a hall pass.</h1>
+          <h1>Proctored exams in full screen</h1>
           <p className="hero-copy">
             ProctorDesk is a desktop application that runs a timed assessment in full screen while
             it captures your webcam and screen, and saves every answer as you go.
