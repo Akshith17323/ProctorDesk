@@ -8,6 +8,31 @@ key.
 Existing Athena application, configuration, and storage identifiers are retained
 for compatibility.
 
+## Credits
+
+The exam backend in `backend/` began as the **Newton School** class-provided
+`exam-backend` starter: a small Express API reading `data/questions.json` and
+`data/sessions.json`, with `POST /exam/start`, `GET /exam/mcq`,
+`GET /exam/mcq/:id`, `POST /exam/answer`, `GET /exam/session/:sessionId`, and
+`POST /exam/submit`.
+
+On top of that starter, this project adds:
+
+- Answer key moved out of `questions.json` into `grading/answer-key.json` (or
+  `ANSWER_KEY_PATH`); correctness is withheld while an attempt is in progress.
+- Shared API token authentication (`API_TOKEN`) on every API route, and a
+  restricted Electron IPC bridge so the token never reaches renderer JavaScript.
+- Candidate sign-in: `POST /auth/login` with salted `scrypt` password hashes
+  (`passwords.js`), signed 60-minute candidate tokens (`AUTH_SECRET`), roster
+  seeding (`seed-users.js`), and one session per student (`409` on retake).
+- `POST /exam/answer/clear`, UUID-based session IDs, and crash-safe atomic
+  session writes.
+- Server-held 30-minute exam clock: `POST /exam/heartbeat`, pause on lost
+  contact, restoration of saved time and answers, and one-time auto-submit at
+  zero.
+- The Electron and React desktop client, bounded snapshot store, hardened
+  production packaging, tests, release workflow, and download site.
+
 ## Local development
 
 To launch from a clean checkout:
