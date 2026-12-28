@@ -247,9 +247,10 @@ export function useProctoring({ sessionId, quizStarted, showPermissionsModal, sh
           return;
         }
       }
-      if (document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
+      if (typeof document.documentElement.requestFullscreen !== 'function') {
+        throw new Error('Fullscreen API is not available');
       }
+      await document.documentElement.requestFullscreen();
       setFullScreen(true);
     } catch (error) {
       console.error(error);
