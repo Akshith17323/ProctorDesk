@@ -41,10 +41,12 @@ after(async () => {
     }
 });
 
-async function api(pathname, body, status = 200) {
+async function api(pathname, body, status = 200, candidateToken) {
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    if (candidateToken) headers['X-Candidate-Token'] = candidateToken;
     const res = await fetch(`http://127.0.0.1:${server.address().port}${pathname}`, {
         method: body === undefined ? 'GET' : 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers,
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await res.json();
@@ -93,21 +95,42 @@ test('exam start requires a valid candidate token and uses the roster identity',
     assert.equal(session.name, 'Alice One');
 });
 
-test('a student gets at most one session, including after submission', async () => {
+test('a student gets at most one session, can resume while in-progress, and cannot restart after submission', async () => {
     const { token: aliceToken } = await login('student-1', 'alice-password');
     const started = await api('/exam/start', { candidateToken: aliceToken }, 201);
 
+    const resumed = await api('/exam/start', { candidateToken: aliceToken }, 200);
+    assert.equal(resumed.resumed, true);
+    assert.equal(resumed.sessionId, started.sessionId);
+    assert.equal(readSessions().filter(item => item.userId === 'student-1').length, 1);
+
+    await api('/exam/heartbeat', { sessionId: started.sessionId }, 200, aliceToken);
+    await api('/exam/submit', { sessionId: started.sessionId }, 200, aliceToken);
     const duplicate = await api('/exam/start', { candidateToken: aliceToken }, 409);
     assert.match(duplicate.message, /already exists/i);
     assert.equal(readSessions().filter(item => item.userId === 'student-1').length, 1);
 
-    await api('/exam/heartbeat', { sessionId: started.sessionId }, 200);
-    await api('/exam/submit', { sessionId: started.sessionId }, 200);
-    await api('/exam/start', { candidateToken: aliceToken }, 409);
-    assert.equal(readSessions().filter(item => item.userId === 'student-1').length, 1);
-
     const { token: bobToken } = await login('student-2', 'bob-password');
     await api('/exam/start', { candidateToken: bobToken }, 201);
+});
+
+test('exam routes require a valid candidate token and enforce session ownership', async () => {
+    const { token: aliceToken } = await login('student-1', 'alice-password');
+    const { token: bobToken } = await login('student-2', 'bob-password');
+    const started = await api('/exam/start', { candidateToken: aliceToken }, 201);
+
+    await api('/exam/mcq', undefined, 401);
+    await api(`/exam/session/${started.sessionId}`, undefined, 401);
+    await api('/exam/heartbeat', { sessionId: started.sessionId }, 401);
+    await api('/exam/answer', { sessionId: started.sessionId, questionId: 1, selectedAnswer: 0 }, 401);
+
+    await api(`/exam/session/${started.sessionId}`, undefined, 403, bobToken);
+    await api('/exam/heartbeat', { sessionId: started.sessionId }, 403, bobToken);
+    await api('/exam/answer', { sessionId: started.sessionId, questionId: 1, selectedAnswer: 0 }, 403, bobToken);
+    await api('/exam/answer/clear', { sessionId: started.sessionId, questionId: 1 }, 403, bobToken);
+    await api('/exam/submit', { sessionId: started.sessionId }, 403, bobToken);
+
+    await api('/exam/mcq', undefined, 200, bobToken);
 });
 
 test('expired candidate tokens are rejected', async (t) => {

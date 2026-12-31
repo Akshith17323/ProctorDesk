@@ -86,6 +86,10 @@ export class ApiTransportManager {
             Authorization: `Bearer ${token}`
         };
 
+        if (typeof requestPayload?.candidateToken === 'string' && requestPayload.candidateToken) {
+            headers['X-Candidate-Token'] = requestPayload.candidateToken;
+        }
+
         if (requestBody !== undefined) {
             headers['Content-Type'] = 'application/json';
         }
