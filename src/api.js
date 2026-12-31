@@ -28,11 +28,16 @@ export async function apiFetch(path, options = {}) {
     : null;
 
   try {
+    const candidateToken = options.candidateToken
+      ?? (typeof localStorage !== 'undefined' ? localStorage.getItem('athena_candidateToken') : null)
+      ?? undefined;
+
     const requestPromise = window.athena.apiRequest({
       requestId,
       path,
       method: options.method || 'GET',
       body: options.body,
+      candidateToken,
       timeoutMs: options.timeoutMs,
     });
 

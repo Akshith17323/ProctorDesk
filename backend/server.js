@@ -44,10 +44,18 @@ const answerKeyPath = process.env.ANSWER_KEY_PATH || path.join(__dirname, "gradi
 const sessionsPath = process.env.SESSIONS_PATH || path.join(__dirname, "data", "sessions.json");
 const usersPath = process.env.USERS_PATH || path.join(__dirname, "data", "users.json");
 
+let cachedUsers = null;
+let cachedQuestions = null;
+
 function readUsers() {
-  if (!fs.existsSync(usersPath)) return [];
+  if (cachedUsers) return cachedUsers;
+  if (!fs.existsSync(usersPath)) {
+    cachedUsers = [];
+    return cachedUsers;
+  }
   const raw = fs.readFileSync(usersPath, "utf-8").trim();
-  return raw ? JSON.parse(raw) : [];
+  cachedUsers = raw ? JSON.parse(raw) : [];
+  return cachedUsers;
 }
 
 function signCandidateToken(user, now) {
@@ -87,13 +95,15 @@ function verifyCandidateToken(token, now = Date.now()) {
 }
 
 function readQuestions() {
+  if (cachedQuestions) return cachedQuestions;
   const questions = JSON.parse(fs.readFileSync(questionsPath, "utf-8"));
   const answerKey = JSON.parse(fs.readFileSync(answerKeyPath, "utf-8"));
 
-  return questions.map((question) => ({
+  cachedQuestions = questions.map((question) => ({
     ...question,
     correctAnswer: answerKey[String(question.id)],
   }));
+  return cachedQuestions;
 }
 
 function readSessions() {
@@ -215,7 +225,7 @@ app.get("/", (req, res) => {
 });
 
 // Verify candidate credentials and issue a short-lived candidate token
-app.post("/auth/login", (req, res) => {
+app.post("/auth/login", async (req, res) => {
   const { userId, password } = req.body || {};
 
   if (typeof userId !== "string" || !userId.trim()
@@ -224,7 +234,7 @@ app.post("/auth/login", (req, res) => {
   }
 
   const user = readUsers().find((item) => item.userId === userId.trim());
-  const passwordMatches = verifyPassword(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+  const passwordMatches = await verifyPassword(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
 
   if (!user || !passwordMatches) {
     return res.status(401).json({ message: "Invalid student ID or password" });
@@ -240,11 +250,9 @@ app.post("/auth/login", (req, res) => {
   });
 });
 
-// Start a new exam session
-app.post("/exam/start", (req, res) => {
-  const { candidateToken } = req.body || {};
+function requireCandidateAuth(req, res, next) {
+  const candidateToken = req.get("x-candidate-token") || req.body?.candidateToken;
   const payload = verifyCandidateToken(candidateToken);
-
   if (!payload) {
     return res.status(401).json({ message: "Candidate sign-in is required" });
   }
@@ -254,9 +262,46 @@ app.post("/exam/start", (req, res) => {
     return res.status(401).json({ message: "Candidate sign-in is required" });
   }
 
-  const sessions = readSessions();
+  req.candidate = user;
+  next();
+}
 
-  if (sessions.some((item) => item.userId === user.userId)) {
+function findOwnedSession(sessions, sessionId, userId, res) {
+  const session = sessions.find((item) => item.sessionId === sessionId);
+  if (!session) {
+    res.status(404).json({ message: "Session not found" });
+    return null;
+  }
+  if (session.userId !== userId) {
+    res.status(403).json({ message: "Forbidden" });
+    return null;
+  }
+  return session;
+}
+
+app.use("/exam", requireCandidateAuth);
+
+// Start a new exam session, or resume an existing in-progress attempt
+app.post("/exam/start", (req, res) => {
+  const user = req.candidate;
+  const sessions = readSessions();
+  const existing = sessions.find((item) => item.userId === user.userId);
+
+  if (existing) {
+    if (existing.status === "in-progress") {
+      return res.json({
+        message: "Exam session resumed",
+        resumed: true,
+        sessionId: existing.sessionId,
+        startedAt: existing.startedAt,
+        remainingMs: existing.remainingMs,
+        answers: existing.answers.map((answer) => ({
+          questionId: answer.questionId,
+          selectedAnswer: answer.selectedAnswer,
+          answeredAt: answer.answeredAt,
+        })),
+      });
+    }
     return res.status(409).json({
       message: "An exam session already exists for this student. Contact your proctor for help.",
     });
@@ -334,11 +379,8 @@ function resolveActiveAnswerTarget(req, res, requireSelectedAnswer = false) {
   }
 
   const sessions = readSessions();
-  const session = sessions.find((item) => item.sessionId === sessionId);
-  if (!session) {
-    res.status(404).json({ message: "Session not found" });
-    return null;
-  }
+  const session = findOwnedSession(sessions, sessionId, req.candidate.userId, res);
+  if (!session) return null;
 
   if (session.status !== "in-progress") {
     res.status(400).json({ message: "Exam is already submitted" });
@@ -424,14 +466,8 @@ app.post("/exam/answer/clear", (req, res) => {
 // Get current session progress
 app.get("/exam/session/:sessionId", (req, res) => {
   const sessions = readSessions();
-
-  const session = sessions.find(
-    (item) => item.sessionId === req.params.sessionId
-  );
-
-  if (!session) {
-    return res.status(404).json({ message: "Session not found" });
-  }
+  const session = findOwnedSession(sessions, req.params.sessionId, req.candidate.userId, res);
+  if (!session) return;
 
   res.json(sessionForStudent(session));
 });
@@ -444,8 +480,8 @@ app.post("/exam/heartbeat", (req, res) => {
   }
 
   const sessions = readSessions();
-  const session = sessions.find((item) => item.sessionId === sessionId);
-  if (!session) return res.status(404).json({ message: "Session not found" });
+  const session = findOwnedSession(sessions, sessionId, req.candidate.userId, res);
+  if (!session) return;
 
   if (session.status === "in-progress" && session.remainingMs !== undefined) {
     checkpointTimer(session, Date.now());
@@ -464,14 +500,8 @@ app.post("/exam/submit", (req, res) => {
   }
 
   const sessions = readSessions();
-
-  const session = sessions.find(
-    (item) => item.sessionId === sessionId
-  );
-
-  if (!session) {
-    return res.status(404).json({ message: "Session not found" });
-  }
+  const session = findOwnedSession(sessions, sessionId, req.candidate.userId, res);
+  if (!session) return;
 
   // Retries return the saved result without changing the original submission time.
   if (session.status !== "submitted") {

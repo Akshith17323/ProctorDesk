@@ -38,17 +38,23 @@ test('ApiTransportManager enforces token and path validation', async () => {
         /invalid method/
     );
 
+    let observedHeaders = null;
     const loginManager = new ApiTransportManager({
         getApiBaseUrl: () => 'http://127.0.0.1:3000',
         getApiToken: () => 'valid-token',
-        fetchImpl: async () => new Response(JSON.stringify({ message: 'Signed in' }), { status: 200 })
+        fetchImpl: async (_url, options) => {
+            observedHeaders = options.headers;
+            return new Response(JSON.stringify({ message: 'Signed in' }), { status: 200 });
+        }
     });
     const loginResponse = await loginManager.request({
         path: '/auth/login',
         method: 'POST',
+        candidateToken: 'cand-token',
         body: JSON.stringify({ userId: 'student-1', password: 'secret' })
     });
     assert.equal(loginResponse.ok, true);
+    assert.equal(observedHeaders['X-Candidate-Token'], 'cand-token');
 });
 
 test('ApiTransportManager times out stalled requests and cleans up active requests map', async () => {

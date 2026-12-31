@@ -84,6 +84,13 @@ function App() {
         const data = await res.json();
         if (!isCurrent()) return;
 
+        if (res.status === 401) {
+          localStorage.removeItem('athena_candidateToken');
+          setCandidateToken('');
+          setIsLoggedIn(false);
+          setRestoreStatus('idle');
+          return;
+        }
         if (res.status === 404 && data?.message === 'Session not found') {
           localStorage.removeItem('athena_sessionId');
           setRestoreStatus('idle');
@@ -195,6 +202,11 @@ function App() {
       if (candidateGenerationRef.current !== candidateGeneration) return;
 
       if (response.ok) {
+        if (Array.isArray(data.answers)) {
+          setRestoredAnswers(Object.fromEntries(data.answers.map(answer => [answer.questionId, answer.selectedAnswer])));
+        } else {
+          setRestoredAnswers({});
+        }
         setSessionId(data.sessionId);
         setInitialRemainingMs(data.remainingMs);
         const startedAt = data.startedAt || new Date().toISOString();

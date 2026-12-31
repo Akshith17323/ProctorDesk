@@ -1,6 +1,8 @@
-const { randomBytes, scryptSync, timingSafeEqual } = require("crypto");
+const { randomBytes, scrypt, scryptSync, timingSafeEqual } = require("crypto");
+const { promisify } = require("util");
 
 const KEY_LENGTH = 64;
+const scryptAsync = promisify(scrypt);
 
 function hashPassword(password) {
   const salt = randomBytes(16);
@@ -8,7 +10,7 @@ function hashPassword(password) {
   return `scrypt$${salt.toString("hex")}$${hash.toString("hex")}`;
 }
 
-function verifyPassword(password, storedHash) {
+async function verifyPassword(password, storedHash) {
   if (typeof storedHash !== "string") return false;
   const [scheme, saltHex, hashHex] = storedHash.split("$");
   if (scheme !== "scrypt" || !saltHex || !hashHex) return false;
@@ -17,7 +19,7 @@ function verifyPassword(password, storedHash) {
   const expected = Buffer.from(hashHex, "hex");
   if (expected.length !== KEY_LENGTH) return false;
 
-  const actual = scryptSync(password, Buffer.from(saltHex, "hex"), KEY_LENGTH);
+  const actual = await scryptAsync(password, Buffer.from(saltHex, "hex"), KEY_LENGTH);
   return timingSafeEqual(actual, expected);
 }
 
